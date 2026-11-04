@@ -47,14 +47,19 @@ async function probe(b) {
   try {
     await c.connect();
     // Primary: timeline từ tên file WAL đang ghi (đổi ngay khi thăng cấp); Standby: từ checkpoint
+    // streaming: Primary = số Standby đang nhận WAL; Standby = có đang nhận WAL từ Primary không
     const { rows } = await c.query(`SELECT pg_is_in_recovery() AS standby,
       CASE WHEN pg_is_in_recovery() THEN (SELECT timeline_id FROM pg_control_checkpoint())
-           ELSE ('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int END AS timeline`);
+           ELSE ('x' || substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8))::bit(32)::int END AS timeline,
+      CASE WHEN pg_is_in_recovery() THEN (SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming')
+           ELSE (SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming') END::int AS streaming`);
     b.state = rows[0].standby ? 'standby' : 'primary';
     b.timeline = rows[0].timeline;
+    b.streaming = rows[0].streaming;
   } catch {
     b.state = 'down';
     b.timeline = null;
+    b.streaming = null;
   } finally {
     c.end().catch(() => {});
   }
@@ -141,7 +146,7 @@ http.createServer((req, res) => {
       primary: r.primary?.addr || null,
       quorum: r.quorum,
       connections: r.sockets.size,
-      backends: r.backends.map(({ addr, state, timeline }) => ({ addr, state, timeline })),
+      backends: r.backends.map(({ addr, state, timeline, streaming }) => ({ addr, state, timeline, streaming })),
       witnesses: r.witnesses.map(({ addr, state }) => ({ addr, state })),
       repmgr: r.repmgr,
       history: r.history,

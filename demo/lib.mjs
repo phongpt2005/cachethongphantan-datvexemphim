@@ -1,6 +1,7 @@
 // Thư viện dùng chung cho các kịch bản demo (chỉ dùng module có sẵn của Node.js >= 18).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -24,6 +25,9 @@ export const NODES = ENV ? {
 // Điểm vào duy nhất của client: Frontend LB trên Node 3 (hoặc gateway đơn lẻ khi chạy docker-compose gốc)
 const EXTRA = /extra-chuong3/.test(process.argv[1] || '');
 export const GATEWAY = process.env.GATEWAY_URL || (ENV && !EXTRA ? `http://${ENV.NODE3_IP}:8090` : 'http://localhost:3000');
+// Khoá cho /dev/* và /lab/* (header X-Admin-Token): cụm 3 máy lấy từ cluster.env, docker-compose gốc dùng 'dev-admin'
+const clusterToken = () => ENV.ADMIN_TOKEN || crypto.createHash('sha256').update(`ptit-cinema|${ENV.NODE1_IP}|${ENV.NODE2_IP}|${ENV.NODE3_IP}`).digest('hex').slice(0, 32);
+export const ADMIN_TOKEN = process.env.ADMIN_TOKEN || (ENV && !EXTRA ? clusterToken() : 'dev-admin');
 
 // ---------- màu terminal ----------
 const wrap = (code) => (s) => `\x1b[${code}m${s}\x1b[0m`;
@@ -70,7 +74,7 @@ export async function http(method, url, body, timeoutMs = 15000) {
   const t0 = performance.now();
   const res = await fetch(url.startsWith('http') ? url : GATEWAY + url, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Token': ADMIN_TOKEN },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeoutMs),
   });

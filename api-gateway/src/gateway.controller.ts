@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Body, Param, HttpStatus, HttpCode } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Headers, HttpStatus, HttpCode, UseGuards } from '@nestjs/common';
 import * as os from 'os';
 import { GatewayService } from './gateway.service';
-import { CreateBookingDto } from './dtos/create-booking.dto';
+import { CreateBookingDto, REQUEST_ID_RE } from './dtos/create-booking.dto';
+import { AdminGuard } from './common/admin.guard';
 
 @Controller()
 export class GatewayController {
@@ -30,6 +31,11 @@ export class GatewayController {
     };
   }
 
+  @Get('showtimes')
+  async listShowtimes() {
+    return this.gatewayService.listShowtimes();
+  }
+
   @Get('movies/:showtimeId')
   async getMovieDetails(@Param('showtimeId') showtimeId: string) {
     return this.gatewayService.getMovieDetails(showtimeId);
@@ -37,8 +43,15 @@ export class GatewayController {
 
   @Post('booking')
   @HttpCode(HttpStatus.CREATED)
-  async createBooking(@Body() body: CreateBookingDto) {
-    return this.gatewayService.bookTicket(body.showtimeId, body.seatId, body.userName);
+  async createBooking(
+    @Body() body: CreateBookingDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+    @Headers('x-request-id') lbRequestId?: string,
+  ) {
+    const seatIds = body.seatIds?.length ? body.seatIds : [body.seatId];
+    // Khoá idempotency: client tự sinh (body/header) > X-Request-Id do Frontend LB gắn (giữ nguyên khi LB thử lại máy khác)
+    const requestId = [body.requestId, idempotencyKey, lbRequestId].find((k) => typeof k === 'string' && REQUEST_ID_RE.test(k));
+    return this.gatewayService.bookTicket(body.showtimeId, seatIds, body.userName, requestId);
   }
 
   @Get('booking/:bookingId')
@@ -47,6 +60,7 @@ export class GatewayController {
   }
 
   @Post('dev/reset')
+  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   async resetDemo() {
     return this.gatewayService.resetAllDemoData();

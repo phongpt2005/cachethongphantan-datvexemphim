@@ -40,6 +40,8 @@ main(async () => {
     const [b1, b2] = r.backends;
     check(b1.state === 'primary' && b2.state === 'standby', `${r.name.padEnd(9)} PRIMARY ${b1.addr} · STANDBY ${b2.addr}`,
       `${r.name}: máy 1 = ${b1.state}, máy 2 = ${b2.state} (cần primary/standby — sau demo failover hãy làm lại cụm, xem DEMO-GUIDE)`);
+    check(b2.streaming === 1, `${r.name.padEnd(9)} máy 2 đang nhận WAL streaming từ máy 1`,
+      `${r.name}: Standby máy 2 KHÔNG nhận WAL (dữ liệu sẽ cũ dần) — thường do IP đổi: chạy lại "up 2" trên máy 2`);
     check(r.quorum?.visible === 3, `${r.name.padEnd(9)} quorum ${r.quorum?.visible}/${r.quorum?.total} · witness ${(r.witnesses || []).map((w) => w.addr + '=' + w.state).join(', ')}`,
       `${r.name}: quorum chỉ ${r.quorum?.visible}/${r.quorum?.total} — kiểm tra Node 3 đã "up 3" và firewall cổng 5503/5504`);
     const types = r.repmgr.filter((x) => x.active).map((x) => x.type);
@@ -54,6 +56,8 @@ main(async () => {
     `Hàng đợi chưa phải quorum 3 bản sao (type=${rb?.type}, members=${rb?.members.join(',')}) — đợi 10–20 s rồi chạy lại`);
 
   step(6, 'Cache & hàng đợi tại từng máy');
+  // Sau failover/failback mạch có thể đang HALF_OPEN: vài lượt đọc thành công sẽ đóng lại
+  for (const n of [1, 2]) for (let i = 0; i < 3; i++) await get(NODES[n].gw + '/movies/1', 4000).catch(() => {});
   for (const n of [1, 2]) {
     try {
       const cl = (await get(NODES[n].gw + '/lab/cluster', 6000)).data;
@@ -76,7 +80,7 @@ main(async () => {
   check(r2.status === 409, 'Đặt lại A20 qua máy 2: 409 Conflict (máy 2 thấy dữ liệu của máy 1)', `Đặt lại A20 qua máy 2 trả ${r2.status} (mong đợi 409)`);
   for (const n of [1, 2]) await post(NODES[n].gw + '/lab/lock-strategy?mode=pessimistic').catch(() => {});
   await resetData();
-  ok('Đã reset: chỉ còn ghế A20 trống, xoá toàn bộ booking');
+  ok('Đã reset: chỉ còn ghế A20 trống, xoá booking của suất demo');
 
   console.log();
   table([

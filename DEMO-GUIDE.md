@@ -16,7 +16,7 @@
 | :--- | :--- | :--- |
 | **Máy 1** — Primary node | Nhận mọi lệnh ghi lúc đầu | Bộ service đầy đủ · PostgreSQL **PRIMARY** (inventory_db, booking_db) · Redis **MASTER** · RabbitMQ #1 · pg-router |
 | **Máy 2** — Secondary node | Bản sao dự phòng, phục vụ đọc | Bộ service đầy đủ · PostgreSQL **STANDBY** · Redis **REPLICA** · RabbitMQ #2 · pg-router |
-| **Node 3** — Trọng tài (máy chiếu) | Bỏ phiếu đa số, điểm vào cho client | Witness ×2 (repmgr) · RabbitMQ #3 · **Frontend LB** `:8090` · chạy các script demo |
+| **Node 3** — Trọng tài (máy chiếu) | Bỏ phiếu đa số, điểm vào cho client | Witness ×2 (repmgr) · RabbitMQ #3 · **Frontend LB** `:8090` (website đặt vé) · chạy các script demo |
 
 | Cơ chế | Hoạt động thế nào |
 | :--- | :--- |
@@ -102,7 +102,7 @@ Máy 1 được thăng cấp (timeline mới cao hơn). Máy 2 tự phát hiện
 1. Cả 3 máy vào hotspot, IP không đổi (`node deploy/cluster.mjs ip`).
 2. Nếu hôm trước đã demo 05/10: chạy `failback` trên máy 1.
 3. Node 3: `node demo/00-preflight.mjs` → ✅.
-4. Node 3 nối máy chiếu: Windows Terminal cỡ chữ 18–20, gõ sẵn `node demo/run.mjs`; trình duyệt mở `http://<IP Node 3>:8090/` (Demo Console). Máy 2 mở `http://<IP máy 2>:3100/` → tab **② Trạng thái cụm** (xoay về phía hội đồng khi demo 05/10).
+4. Node 3 nối máy chiếu: Windows Terminal cỡ chữ 18–20, gõ sẵn `node demo/run.mjs`; trình duyệt mở 2 tab: `http://<IP Node 3>:8090/` (**website đặt vé**) và `http://<IP Node 3>:8090/console.html` (Demo Console). Máy 2 mở `http://<IP máy 2>:3100/console.html` → tab **② Trạng thái cụm** (xoay về phía hội đồng khi demo 05/10).
 5. Máy 1 và máy 2: mở sẵn terminal ở thư mục dự án để gõ lệnh khi script nhắc **👉 TRÊN MÁY …**.
 6. Tắt thông báo Windows, Zalo/Messenger; cắm sạc cả 3 máy.
 7. Slide: `slides/Phan1_LyThuyet_Chuong3_Threads_Virtualization.pptx` và `slides/Phan2_Demo_HeThongDatVe.pptx` (lời thoại ở Notes). Máy trình chiếu cần font **Open Sans**. Nhớ sửa dòng "Thời gian" ở slide bìa.
@@ -119,7 +119,22 @@ Khi script hiện **👉 TRÊN MÁY 1/2**, người ở máy đó gõ đúng l�
 
 ---
 
-## 5. Kịch bản (~18 phút)
+## 5. Kịch bản (~20 phút)
+
+### Mở màn: website đặt vé thật (2 phút)
+
+`http://<IP Node 3>:8090/` là **PTIT Cinema**, một website đặt vé dùng được thật: 4 phim, 8 suất chiếu, sơ đồ ghế 60 chỗ, đặt nhiều ghế, trang "Vé của tôi" và tra cứu mã vé. Ghi vào cùng hệ thống phân tán mà các kịch bản bên dưới sẽ "phá".
+
+1. Mời hội đồng **dùng điện thoại vào cùng hotspot** và mở địa chỉ trên (hoặc chiếu từ Node 3).
+2. Đặt một vé. Chỉ vào góc trên: **"Phục vụ bởi Máy 1/Máy 2"** đổi theo từng lần tải → LB chia tải, người dùng không biết có 2 máy.
+3. Hai người cùng mở một suất và chọn cùng ghế: người bấm sau nhận "ghế vừa có người đặt trước". Sơ đồ ghế của mọi người tự cập nhật sau ≤ 3 s.
+4. Trong kịch bản **05/10**, để website mở: xem phim và sơ đồ ghế **vẫn chạy** (đọc từ Standby), đặt vé báo "đang chuyển sang máy chủ dự phòng" ~20 s rồi đặt lại được, góc trên chuyển sang **Máy 2**.
+
+Câu chốt: *"Đây là người dùng thật. Mọi sự cố tiếp theo, họ chỉ thấy vài giây chờ."*
+
+Vé đặt qua website (suất 101–108) **không bị xoá** khi các kịch bản reset dữ liệu; kịch bản chỉ dùng suất demo riêng (ghế A20).
+
+### Các kịch bản
 
 | # | Đặc trưng | Lệnh (Node 3) | Người khác làm | Chỉ vào | Câu chốt |
 | :--: | :--- | :--- | :--- | :--- | :--- |
@@ -157,6 +172,7 @@ Khi script hiện **👉 TRÊN MÁY 1/2**, người ở máy đó gõ đúng l�
 
 | Triệu chứng | Cách xử lý |
 | :--- | :--- |
+| Preflight: *Standby máy 2 KHÔNG nhận WAL* | Thường do IP Wi-Fi đổi sau lần chạy trước: chạy lại `up 2` trên máy 2 (Standby tự trỏ về Primary theo IP mới) |
 | Preflight: *quorum chỉ 1/3* | Node 3 chưa `up 3`, hoặc firewall chặn 5503/5504 trên Node 3 |
 | Preflight: *máy 1 = standby, máy 2 = primary* | Vừa demo 05/10 → `node deploy/cluster.mjs failback` trên máy 1 |
 | Preflight: *RabbitMQ chưa đủ 3 nút* | Kiểm tra cổng 4369/25672 trên cả 3 máy (`open-firewall.ps1`); đợi 30 s; `docker restart rabbitmq-nodeX` |

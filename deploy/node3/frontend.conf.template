@@ -8,20 +8,36 @@ upstream gateway_cluster {
     server ${NODE2_IP}:3100 max_fails=1 fail_timeout=10s;
 }
 
+# Cùng 2 máy nhưng đếm lỗi riêng: lúc failover lệnh GHI trả 503 ở cả 2 máy làm nginx tạm "đánh dấu
+# chết" nhóm ghi; lệnh ĐỌC (xem phim, sơ đồ ghế) đọc từ Standby nên vẫn phục vụ được, không bị kéo theo
+upstream gateway_read {
+    zone gateway_read 64k;
+    server ${NODE1_IP}:3000 max_fails=1 fail_timeout=10s;
+    server ${NODE2_IP}:3100 max_fails=1 fail_timeout=10s;
+}
+
+map $request_method $gateway_pool {
+    GET     gateway_read;
+    HEAD    gateway_read;
+    default gateway_cluster;
+}
+
 server {
     listen 80;
     limit_req zone=api_limit burst=100 nodelay;
     limit_req_status 429;
 
     location / {
-        proxy_pass http://gateway_cluster;
+        proxy_pass http://$gateway_pool;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header X-Real-IP $remote_addr;
+        # Mã yêu cầu duy nhất, GIỮ NGUYÊN khi nginx thử lại máy kia -> gateway dùng làm khoá idempotency
+        proxy_set_header X-Request-Id $request_id;
         proxy_connect_timeout 2s;
         proxy_read_timeout 30s;
         # Máy đang failover / mất quorum trả 503 -> thử lại ở máy còn lại. Cho phép cả POST (non_idempotent)
-        # vì đặt vé được khoá ghế trên Primary bảo vệ: gửi lại tối đa nhận 409, không bao giờ bán trùng.
+        # vì đặt vé là idempotent theo X-Request-Id: lần gửi lại nhận đúng vé cũ, không bán trùng, không báo nhầm 409.
         proxy_next_upstream error timeout http_502 http_503 http_504 non_idempotent;
         proxy_next_upstream_tries 2;
         add_header X-Upstream $upstream_addr always;

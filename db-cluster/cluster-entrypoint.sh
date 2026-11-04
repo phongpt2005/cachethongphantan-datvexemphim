@@ -179,6 +179,11 @@ else
     fi
   elif [ ! -f "$PGDATA/standby.signal" ]; then
     if primary=$(find_peer_primary); then rejoin_as_standby "$primary"; fi
+  elif primary=$(find_peer_primary); then
+    # IP các máy có thể đã đổi (Wi-Fi cấp IP mới) -> luôn trỏ lại nguồn WAL về Primary hiện tại
+    sed -i '/^primary_conninfo/d' "$PGDATA/postgresql.auto.conf"
+    echo "primary_conninfo = 'host=${primary%%:*} port=${primary##*:} user=repmgr application_name=''${NODE_NAME}'' password=${REPMGR_PASSWORD} connect_timeout=2'" >> "$PGDATA/postgresql.auto.conf"
+    log "STANDBY nhận WAL từ Primary $primary"
   fi
 
   start_postgres

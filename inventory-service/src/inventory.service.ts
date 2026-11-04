@@ -1,12 +1,14 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, In } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { status } from '@grpc/grpc-js';
 import Redis from 'ioredis';
 import * as os from 'os';
 import { Showtime } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
+
+const MAX_SEATS_PER_BOOKING = Number(process.env.MAX_SEATS_PER_BOOKING || 6);
 
 @Injectable()
 export class InventoryService implements OnModuleInit {
@@ -139,13 +141,59 @@ export class InventoryService implements OnModuleInit {
     } catch (err) {
       console.error(`Seed error: ${err.message}`);
     }
+    await this.seedCatalog();
+  }
+
+  // Suất chiếu cho trang web đặt vé (suất '1' ở trên dành riêng cho kịch bản demo).
+  // Mỗi suất 6 hàng × 10 ghế, id ghế dạng "<suất>-<mã ghế>"; khoảng 1/4 ghế đã bán sẵn tại quầy.
+  private async seedCatalog() {
+    const catalog = [
+      { id: '101', movieName: 'Mắt Bão', room: 'Phòng 1', showTime: '18:00' },
+      { id: '102', movieName: 'Mắt Bão', room: 'Phòng 1', showTime: '21:15' },
+      { id: '103', movieName: 'Chuyến Tàu Cuối', room: 'Phòng 2', showTime: '17:30' },
+      { id: '104', movieName: 'Chuyến Tàu Cuối', room: 'Phòng 2', showTime: '20:00' },
+      { id: '105', movieName: 'Thành Phố Không Ngủ', room: 'Phòng 3', showTime: '19:00' },
+      { id: '106', movieName: 'Thành Phố Không Ngủ', room: 'Phòng 3', showTime: '22:00' },
+      { id: '107', movieName: 'Mùa Hè Ở Hội An', room: 'Phòng 4', showTime: '16:45' },
+      { id: '108', movieName: 'Mùa Hè Ở Hội An', room: 'Phòng 4', showTime: '19:30' },
+    ];
+    for (const st of catalog) {
+      try {
+        if (await this.showtimeRepo.findOne({ where: { id: st.id } })) continue;
+        await this.showtimeRepo.save(this.showtimeRepo.create(st));
+        const seats: Seat[] = [];
+        for (const row of 'ABCDEF') {
+          for (let n = 1; n <= 10; n++) {
+            const sold = (Number(st.id) * 7 + row.charCodeAt(0) * 3 + n * 5) % 4 === 0;
+            seats.push(this.seatRepo.create({ id: `${st.id}-${row}${n}`, showtimeId: st.id, seatCode: `${row}${n}`, status: sold ? 'booked' : 'available', version: 1 }));
+          }
+        }
+        await this.seatRepo.save(seats);
+        console.log(`[INVENTORY] Seed suất ${st.id}: ${st.movieName} ${st.showTime} (${seats.length} ghế)`);
+      } catch (err) {
+        // Gateway máy kia có thể seed cùng lúc -> trùng khoá chính, bỏ qua
+        console.error(`Seed catalog ${st.id}: ${err.message}`);
+      }
+    }
+  }
+
+  async listShowtimes() {
+    const rows = await this.replicaDataSource.query(`
+      SELECT s.id, s.movie_name AS "movieName", s.room, s.show_time AS "showTime",
+             count(se.id)::int AS "totalSeats",
+             count(se.id) FILTER (WHERE se.status = 'available')::int AS "availableSeats"
+      FROM showtimes s LEFT JOIN seats se ON se.showtime_id = s.id
+      WHERE s.id <> '1'
+      GROUP BY s.id ORDER BY s.movie_name, s.show_time`);
+    this.stats.replicaReads++;
+    return { showtimes: rows };
   }
 
   async resetData() {
     for (let i = 1; i <= 20; i++) {
       await this.seatRepo.update(
         { id: `${i}` },
-        { status: i === 20 ? 'available' : 'booked', version: 1 },
+        { status: i === 20 ? 'available' : 'booked', version: 1, bookingRef: null },
       );
     }
     if (this.redisWrite) {
@@ -190,62 +238,113 @@ export class InventoryService implements OnModuleInit {
     return { seats };
   }
 
-  async reserveSeat(seatId: string, showtimeId: string, userName: string) {
+  // Tương thích ngược (kịch bản demo đặt 1 ghế): bọc quanh reserveSeats với đúng 1 ghế
+  async reserveSeat(seatId: string, showtimeId: string, userName: string, bookingRef?: string) {
+    const res = await this.reserveSeats(showtimeId, [seatId], userName, bookingRef);
+    const seat = res.seats[0];
+    return {
+      success: true,
+      message: `Seat ${seat.seatCode} reserved successfully via ${this.getLockStrategy() === 'pessimistic' ? 'Pessimistic' : 'Optimistic'} Lock`,
+      seatId: seat.seatId,
+      seatCode: seat.seatCode,
+      movieName: res.movieName,
+      showtimeId: res.showtimeId,
+      processedByHost: this.hostname,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Giữ một hoặc nhiều ghế của CÙNG một suất chiếu trong MỘT giao dịch: được tất cả hoặc không ghế nào.
+   *  - Ghế phải thuộc đúng showtimeId (chặn đặt ghế của suất khác).
+   *  - bookingRef là khoá idempotency: các ghế đã được giữ bởi chính bookingRef này -> trả lại kết quả cũ.
+   */
+  async reserveSeats(showtimeId: string, seatIds: string[], userName: string, bookingRef?: string) {
+    const ids = [...new Set((seatIds || []).map((s) => String(s || '').trim()).filter(Boolean))];
+    if (!ids.length) {
+      throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'Chưa chọn ghế nào' });
+    }
+    if (ids.length > MAX_SEATS_PER_BOOKING) {
+      throw new RpcException({ code: status.INVALID_ARGUMENT, message: `Mỗi lần đặt tối đa ${MAX_SEATS_PER_BOOKING} ghế` });
+    }
+    const ref = bookingRef ? String(bookingRef).slice(0, 64) : null;
     const strategy = this.getLockStrategy();
-    console.log(`[INVENTORY-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Reserve request user=${userName} seat=${seatId} lock=${strategy}`);
+    console.log(`[INVENTORY-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Reserve request user=${userName} showtime=${showtimeId} seats=${ids.join(',')} ref=${ref || '-'} lock=${strategy}`);
     const showtime = await this.showtimeRepo.findOne({ where: { id: showtimeId } });
     if (!showtime) {
       throw new RpcException({ code: status.NOT_FOUND, message: `Showtime ${showtimeId} not found` });
     }
 
-    if (strategy === 'pessimistic') {
-      return this.reserveSeatPessimistic(seatId, showtime, userName);
-    } else {
-      return this.reserveSeatOptimistic(seatId, showtime, userName);
+    const seats = strategy === 'pessimistic'
+      ? await this.reserveSeatsPessimistic(showtime, ids, ref)
+      : await this.reserveSeatsOptimistic(showtime, ids, ref);
+
+    if (!seats.replayed) {
+      this.stats.primaryWrites++;
+      // Xoá cache trên Redis Master -> tự đồng bộ sang Redis Replica của cả 2 node
+      await this.invalidateSeats(showtime.id);
     }
+    return {
+      success: true,
+      message: seats.replayed
+        ? `Yêu cầu ${ref} đã được xử lý trước đó — trả lại kết quả cũ`
+        : `Reserved ${seats.list.length} seat(s) via ${strategy === 'pessimistic' ? 'Pessimistic' : 'Optimistic'} Lock`,
+      showtimeId: showtime.id,
+      movieName: showtime.movieName,
+      seats: seats.list.map((s) => ({ seatId: s.id, seatCode: s.seatCode })),
+      replayed: seats.replayed,
+      processedByHost: this.hostname,
+      timestamp: new Date().toISOString(),
+    };
   }
 
-  // ✅ GIỮ NGUYÊN 100%: THUẬT TOÁN PESSIMISTIC LOCKING (SELECT FOR UPDATE)
-  private async reserveSeatPessimistic(seatId: string, showtime: Showtime, userName: string) {
+  // Kiểm tra chung cho cả 2 chiến lược. Trả true nếu đây là yêu cầu lặp lại của cùng bookingRef.
+  private checkSeats(showtime: Showtime, ids: string[], seats: Seat[], ref: string | null): boolean {
+    if (seats.length !== ids.length) {
+      const found = new Set(seats.map((s) => s.id));
+      const missing = ids.filter((id) => !found.has(id));
+      throw new RpcException({
+        code: status.INVALID_ARGUMENT,
+        message: `Ghế ${missing.join(', ')} không thuộc suất chiếu ${showtime.id}`,
+      });
+    }
+    if (ref && seats.every((s) => s.status !== 'available' && s.bookingRef === ref)) return true;
+    const taken = seats.filter((s) => s.status !== 'available');
+    if (taken.length) {
+      throw new RpcException({
+        code: status.ALREADY_EXISTS,
+        message: `Seat ${taken.map((s) => s.seatCode).join(', ')} is already booked`,
+      });
+    }
+    return false;
+  }
+
+  // ✅ THUẬT TOÁN PESSIMISTIC LOCKING (SELECT ... FOR UPDATE), mở rộng cho nhiều ghế:
+  // khoá các ghế theo thứ tự id cố định để hai đơn giành chéo ghế không bị deadlock
+  private async reserveSeatsPessimistic(showtime: Showtime, ids: string[], ref: string | null) {
     const queryRunner = this.masterDataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
-      const seat = await queryRunner.manager.findOne(Seat, {
-        where: { id: seatId },
+      const seats = await queryRunner.manager.find(Seat, {
+        where: { id: In(ids), showtimeId: showtime.id },
+        order: { id: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       });
 
-      if (!seat || seat.status !== 'available') {
-        throw new RpcException({
-          code: status.ALREADY_EXISTS,
-          message: `Seat ${seat?.seatCode || seatId} is already booked`,
-        });
+      if (this.checkSeats(showtime, ids, seats, ref)) {
+        await queryRunner.commitTransaction();
+        return { list: seats, replayed: true };
       }
 
-      seat.status = 'booked';
-      await queryRunner.manager.save(seat);
+      for (const seat of seats) {
+        seat.status = 'booked';
+        seat.bookingRef = ref;
+      }
+      await queryRunner.manager.save(seats);
       await queryRunner.commitTransaction();
-      this.stats.primaryWrites++;
-
-      // Xoá cache trên Redis Master -> tự đồng bộ sang Redis Replica của cả 2 node
-      if (this.redisWrite) {
-        try {
-          await this.redisWrite.del(`seats:${showtime.id}`);
-        } catch (e) {}
-      }
-
-      return {
-        success: true,
-        message: `Seat ${seat.seatCode} reserved successfully via Pessimistic Lock`,
-        seatId: seat.id,
-        seatCode: seat.seatCode,
-        movieName: showtime.movieName,
-        showtimeId: showtime.id,
-        processedByHost: this.hostname,
-        timestamp: new Date().toISOString(),
-      };
+      return { list: seats, replayed: false };
     } catch (err) {
       await queryRunner.rollbackTransaction();
       throw err;
@@ -254,52 +353,66 @@ export class InventoryService implements OnModuleInit {
     }
   }
 
-  // ✅ GIỮ NGUYÊN 100%: THUẬT TOÁN OPTIMISTIC LOCKING (VERSION COLUMN ATOMIC CHECK)
-  private async reserveSeatOptimistic(seatId: string, showtime: Showtime, userName: string) {
-    const seat = await this.seatRepo.findOne({ where: { id: seatId } });
-    if (!seat || seat.status !== 'available') {
-      throw new RpcException({
-        code: status.ALREADY_EXISTS,
-        message: `Seat ${seat?.seatCode || seatId} is already booked`,
-      });
-    }
+  // ✅ THUẬT TOÁN OPTIMISTIC LOCKING (VERSION COLUMN ATOMIC CHECK), mở rộng cho nhiều ghế:
+  // đọc không khoá, rồi cập nhật có điều kiện version trong MỘT giao dịch; một ghế xung đột -> huỷ cả đơn
+  private async reserveSeatsOptimistic(showtime: Showtime, ids: string[], ref: string | null) {
+    const seats = await this.seatRepo.find({ where: { id: In(ids), showtimeId: showtime.id }, order: { id: 'ASC' } });
+    if (this.checkSeats(showtime, ids, seats, ref)) return { list: seats, replayed: true };
 
-    const currentVersion = seat.version;
-    const updateResult = await this.seatRepo
+    await this.masterDataSource.transaction(async (manager) => {
+      for (const seat of seats) {
+        const updateResult = await manager
+          .createQueryBuilder()
+          .update(Seat)
+          .set({ status: 'booked', bookingRef: ref, version: () => 'version + 1' })
+          .where('id = :id AND showtime_id = :showtimeId AND version = :version AND status = :status', {
+            id: seat.id,
+            showtimeId: showtime.id,
+            version: seat.version,
+            status: 'available',
+          })
+          .execute();
+
+        if (updateResult.affected === 0) {
+          throw new RpcException({
+            code: status.ABORTED,
+            message: `Optimistic Lock Conflict: Seat ${seat.seatCode} was updated by a concurrent transaction (version conflict)`,
+          });
+        }
+      }
+    });
+    return { list: seats, replayed: false };
+  }
+
+  // Bước bù trừ (Saga): chỉ nhả những ghế đang được giữ bởi đúng bookingRef này
+  async releaseSeats(showtimeId: string, seatIds: string[], bookingRef: string) {
+    const ids = [...new Set((seatIds || []).filter(Boolean))];
+    if (!bookingRef || !ids.length) {
+      throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'releaseSeats cần bookingRef và seatIds' });
+    }
+    const result = await this.masterDataSource
       .createQueryBuilder()
       .update(Seat)
-      .set({ status: 'booked', version: () => 'version + 1' })
-      .where('id = :id AND version = :version AND status = :status', {
-        id: seatId,
-        version: currentVersion,
-        status: 'available',
+      .set({ status: 'available', bookingRef: null, version: () => 'version + 1' })
+      .where('showtime_id = :showtimeId AND id IN (:...ids) AND booking_ref = :ref AND status = :status', {
+        showtimeId,
+        ids,
+        ref: bookingRef,
+        status: 'booked',
       })
       .execute();
+    const released = result.affected || 0;
+    if (released) await this.invalidateSeats(showtimeId);
+    console.log(`[INVENTORY-SERVICE] [HOST: ${this.hostname}] [SAGA] Release ref=${bookingRef} showtime=${showtimeId} seats=${ids.join(',')} -> released=${released}`);
+    return { success: true, released };
+  }
 
-    if (updateResult.affected === 0) {
-      throw new RpcException({
-        code: status.ABORTED,
-        message: `Optimistic Lock Conflict: Seat ${seat.seatCode} was updated by a concurrent transaction (version conflict)`,
-      });
-    }
-    this.stats.primaryWrites++;
-
+  private async invalidateSeats(showtimeId: string) {
     if (this.redisWrite) {
       try {
-        await this.redisWrite.del(`seats:${showtime.id}`);
+        await this.redisWrite.del(`seats:${showtimeId}`);
       } catch (e) {}
     }
-
-    return {
-      success: true,
-      message: `Seat ${seat.seatCode} reserved successfully via Optimistic Lock`,
-      seatId: seat.id,
-      seatCode: seat.seatCode,
-      movieName: showtime.movieName,
-      showtimeId: showtime.id,
-      processedByHost: this.hostname,
-      timestamp: new Date().toISOString(),
-    };
   }
 
   // Demo: vai trò thật của từng kết nối CSDL / Redis (Primary hay Standby, Master hay Replica)

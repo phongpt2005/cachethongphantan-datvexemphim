@@ -20,7 +20,10 @@ async function bootstrap() {
     }),
   );
 
-  app.enableCors();
+  // CORS chỉ mở cho các origin được khai báo (CORS_ORIGINS=https://a.com,https://b.com).
+  // Trang web và Demo Console được phục vụ cùng origin qua Frontend LB nên không cần CORS.
+  const corsOrigins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+  if (corsOrigins.length) app.enableCors({ origin: corsOrigins });
 
   const port = process.env.PORT || 3000;
   await app.listen(port);

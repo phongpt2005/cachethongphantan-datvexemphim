@@ -190,6 +190,8 @@ services:
       CIRCUIT_FAILURE_THRESHOLD: 5
       CIRCUIT_RESET_MS: 15000
       RABBITMQ_MGMT_URL: http://guest:guest@rabbitmq:15672
+      # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin}
       INVENTORY_GRPC_URL: inventory-service:50052
       BOOKING_GRPC_URL: booking-lb:50051
       INVENTORY_HTTP_URL: http://inventory-service:3002

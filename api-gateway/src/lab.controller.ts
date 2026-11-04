@@ -1,10 +1,11 @@
-import { Controller, Get, Post, Query } from '@nestjs/common';
+import { Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { promises as dns } from 'dns';
 import * as os from 'os';
 import { GatewayService } from './gateway.service';
 import { setTimeout as delay } from 'timers/promises';
 import { Worker } from 'worker_threads';
 import { getRuntimeInfo } from './common/runtime-info';
+import { AdminGuard } from './common/admin.guard';
 
 /**
  * Endpoint phục vụ demo:
@@ -60,7 +61,9 @@ function splitCredentials(raw: string): { base: string; headers: Record<string, 
   return { base: u.toString().replace(/\/$/, ''), headers: { Authorization: `Basic ${token}` } };
 }
 
+// Toàn bộ /lab/* chỉ dành cho quản trị/demo: cần header X-Admin-Token
 @Controller('lab')
+@UseGuards(AdminGuard)
 export class LabController {
   private readonly inventoryHttp = process.env.INVENTORY_HTTP_URL || 'http://inventory-service:3002';
   private readonly bookingHost = process.env.BOOKING_HTTP_HOST || 'booking-service';

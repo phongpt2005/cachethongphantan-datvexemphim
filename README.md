@@ -115,7 +115,7 @@ Chỉ có 1 laptop để tập dượt: `node deploy/cluster.mjs init --rehearsa
 
 | Địa chỉ | Máy 1 | Máy 2 | Node 3 |
 | :--- | :--- | :--- | :--- |
-| Frontend LB (client) + Demo Console | — | — | `:8090` |
+| Website đặt vé (Frontend LB) · Demo Console `/console.html` | — | — | `:8090` |
 | API Gateway | `:3000` | `:3100` | — |
 | PostgreSQL inventory / booking | `:5501` / `:5502` | `:5511` / `:5512` | witness `:5503` / `:5504` |
 | pg-router status | `:8008/status` | `:8018/status` | — |
@@ -146,7 +146,9 @@ node demo/run.mjs all --auto # chạy toàn bộ để tập dượt
 | 09 | Dịch vụ kho ghế chết — circuit breaker ngắt mạch (bổ sung) | Fault tolerance |
 | 10 | Tắt Wi-Fi máy 1 — máy 1 tự chặn ghi, máy 2 lên thay, nối lại tự về Standby | Partition + self-fencing |
 
-**Demo Console** `http://<IP Node 3>:8090/`: sơ đồ ghế + 10 khách tranh A20; tab *Trạng thái cụm* hiển thị trực tiếp Primary/Standby/Witness.
+**Website đặt vé PTIT Cinema** `http://<IP Node 3>:8090/`: danh sách phim, suất chiếu, sơ đồ ghế cập nhật trực tiếp, đặt nhiều ghế, vé của tôi; hiển thị máy nào đang phục vụ.
+
+**Demo Console** `http://<IP Node 3>:8090/console.html`: sơ đồ ghế + 10 khách tranh A20; tab *Trạng thái cụm* hiển thị trực tiếp Primary/Standby/Witness.
 
 Demo bổ trợ lý thuyết Chương 3 (luồng, container): `demo/extra-chuong3/`, chạy với `docker-compose.yml` gốc.
 
@@ -164,11 +166,13 @@ Kịch bản thuyết trình từng bước (phân vai, câu chốt, số liệu
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Kiểm tra trạng thái gateway (kèm `nodeId`) | 200 OK |
 | `GET` | `/movies/:showtimeId` | Xem thông tin suất chiếu và danh sách 20 ghế | 200 OK |
-| `POST` | `/booking` | Đặt vé xem phim (Body: `{ showtimeId, seatId, userName }`) | 201 Created / 409 Conflict |
+| `POST` | `/booking` | Đặt vé (Body: `{ showtimeId, seatId \| seatIds[≤6], userName, requestId? }`). Nhiều ghế = một giao dịch (được hết hoặc không ghế nào); gửi lại cùng `requestId` (hoặc header `Idempotency-Key`) nhận lại đúng vé cũ | 201 Created / 409 Conflict |
 | `GET` | `/booking/:id` | Tra cứu chi tiết vé theo ID | 200 OK / 404 Not Found |
 | `POST` | `/dev/reset` | Đưa trạng thái ghế A20 về trống để demo lại | 200 OK |
 | `GET` | `/health/deep` | Trạng thái circuit breaker của gateway | 200 OK |
 | `GET` | `/lab/cluster` | Ảnh chụp máy này: Primary/Standby, repmgr, Redis, hàng đợi, circuit, bản sao booking | 200 OK |
 | `POST` | `/lab/lock-strategy?mode=optimistic` | Đổi chiến lược khoá của inventory-service lúc đang chạy | 200 OK |
 | `GET` | `/lab/runtime`, `/lab/block`, `/lab/offload`, `/lab/slow` | Phục vụ demo bổ trợ Chương 3 (luồng, container) | 200 OK |
+
+> `/dev/*` và `/lab/*` cần header `X-Admin-Token` = `ADMIN_TOKEN` (ghi trong `deploy/cluster.env`; chạy `docker-compose.yml` gốc là `dev-admin`). Không đặt `ADMIN_TOKEN` thì các endpoint này bị tắt. Chạy thật: `node deploy/cluster.mjs init <IP1> <IP2> <IP3> --admin-token=<chuỗi bí mật>`. Demo Console: mở `/console.html#token=<khoá>`.
 # cachethongphantan-datvexemphim

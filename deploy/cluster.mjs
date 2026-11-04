@@ -7,6 +7,7 @@
 //   node deploy/cluster.mjs status                              trạng thái cả cụm nhìn từ máy này
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,10 +24,19 @@ function lanIps() {
     .flatMap(([name, addrs]) => addrs.filter((a) => a.family === 'IPv4' && !a.internal).map((a) => ({ name, ip: a.address })));
 }
 
+// Khoá quản trị mặc định cho demo: giống nhau trên 3 máy mà không cần chép tay (demo/lib.mjs dùng cùng công thức)
+export function demoAdminToken(ip1, ip2, ip3) {
+  return crypto.createHash('sha256').update(`ptit-cinema|${ip1}|${ip2}|${ip3}`).digest('hex').slice(0, 32);
+}
+
 export function readEnv() {
   if (!fs.existsSync(ENV_FILE)) throw new Error('Chưa có deploy/cluster.env -> chạy: node deploy/cluster.mjs init <IP_MAY1> <IP_MAY2> <IP_NODE3>');
   const env = Object.fromEntries(fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/).filter((l) => /^\w+=/.test(l)).map((l) => l.split('=').map((x) => x.trim())));
   if (!env.NODE3_IP) throw new Error('cluster.env thiếu NODE3_IP (bản cũ 2 máy) -> chạy lại "init" với 3 IP');
+  if (!env.ADMIN_TOKEN) { // cluster.env tạo từ bản cũ: bổ sung khoá quản trị
+    env.ADMIN_TOKEN = demoAdminToken(env.NODE1_IP, env.NODE2_IP, env.NODE3_IP);
+    fs.appendFileSync(ENV_FILE, `ADMIN_TOKEN=${env.ADMIN_TOKEN}\n`);
+  }
   return env;
 }
 
@@ -68,7 +78,13 @@ if (cmd === 'ip') {
     process.exit(1);
   }
   const [ip1, ip2, ip3] = ips;
-  fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\n`);
+  // Khoá quản trị cho /dev/* và /lab/*: --admin-token=<chuỗi bí mật> (cùng giá trị trên cả 3 máy).
+  // Không truyền -> giữ khoá cũ trong cluster.env, hoặc suy ra từ 3 IP (đủ cho demo LAN, KHÔNG dùng khi chạy thật).
+  const given = args.find((a) => a.startsWith('--admin-token='))?.slice('--admin-token='.length);
+  const old = fs.existsSync(ENV_FILE) ? /^ADMIN_TOKEN=(.+)$/m.exec(fs.readFileSync(ENV_FILE, 'utf8'))?.[1]?.trim() : '';
+  const adminToken = given || old || demoAdminToken(ip1, ip2, ip3);
+  if (!given && !old) console.log('⚠ ADMIN_TOKEN được suy ra từ IP (chỉ hợp cho demo). Chạy thật: init <IP1> <IP2> <IP3> --admin-token=<chuỗi bí mật>');
+  fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\nADMIN_TOKEN=${adminToken}\n`);
   console.log(`Đã ghi ${ENV_FILE}: máy 1=${ip1} máy 2=${ip2} Node 3=${ip3}${ip1 === ip2 && ip2 === ip3 ? '  (chế độ TẬP DƯỢT trên 1 máy)' : ''}`);
 } else if (cmd === 'up') {
   const env = readEnv();
@@ -123,7 +139,7 @@ if (cmd === 'ip') {
     for (const r of router.routes) {
       const q = r.quorum ? ` quorum ${r.quorum.visible}/${r.quorum.total}${r.quorum.ok ? '' : ' MẤT -> chặn ghi'}` : '';
       console.log(`  ${r.name.padEnd(10)} primary=${r.primary || '(KHÔNG CÓ)'}${q}  ` +
-        [...r.backends.map((b) => `${b.addr}:${b.state}${b.timeline ? '/tl' + b.timeline : ''}`), ...(r.witnesses || []).map((w) => `${w.addr}:${w.state}`)].join('  '));
+        [...r.backends.map((b) => `${b.addr}:${b.state}${b.timeline ? '/tl' + b.timeline : ''}${b.state === 'standby' && b.streaming === 0 ? '(KHÔNG NHẬN WAL!)' : ''}`), ...(r.witnesses || []).map((w) => `${w.addr}:${w.state}`)].join('  '));
     }
   }
   const lb = await getJson(`http://${env.NODE3_IP}:8090/lb-health`);

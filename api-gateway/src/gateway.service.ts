@@ -8,11 +8,12 @@ import { retryWithBackoff } from './common/retry';
 interface InventoryGrpcService {
   getShowtime(data: { showtimeId: string }): Observable<any>;
   listSeats(data: { showtimeId: string }): Observable<any>;
+  listShowtimes(data: {}): Observable<any>;
   resetData(data: any): Observable<any>;
 }
 
 interface BookingGrpcService {
-  createBooking(data: { showtimeId: string; seatId: string; userName: string }): Observable<any>;
+  createBooking(data: { showtimeId: string; seatIds: string[]; userName: string; requestId?: string }): Observable<any>;
   getBooking(data: { bookingId: string }): Observable<any>;
   resetData(data: any): Observable<any>;
 }
@@ -99,12 +100,34 @@ export class GatewayService implements OnModuleInit {
     );
   }
 
-  async bookTicket(showtimeId: string, seatId: string, userName: string) {
-    console.log(`[API-GATEWAY] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Forwarding booking user=${userName} seat=${seatId} -> booking-lb (gRPC)`);
+  async listShowtimes() {
+    return this.inventoryCircuit.execute(
+      () => retryWithBackoff(async () => {
+        try {
+          const res = await call(this.inventoryGrpc.listShowtimes({}));
+          return { success: true, showtimes: res.showtimes || [], gatewayHost: this.hostname, nodeId: this.nodeId, timestamp: new Date().toISOString() };
+        } catch (err) {
+          throw this.mapGrpcError(err);
+        }
+      }, { maxRetries: 2, baseDelay: 300 }),
+      () => ({
+        success: false,
+        error: 'Circuit Breaker Open',
+        message: `Dịch vụ rạp phim đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`,
+        showtimes: [],
+        gatewayHost: this.hostname,
+        nodeId: this.nodeId,
+        timestamp: new Date().toISOString(),
+      }),
+    );
+  }
+
+  async bookTicket(showtimeId: string, seatIds: string[], userName: string, requestId?: string) {
+    console.log(`[API-GATEWAY] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Forwarding booking user=${userName} seats=${seatIds.join(',')} requestId=${requestId || '-'} -> booking-lb (gRPC)`);
     return this.bookingCircuit.execute(async () => {
       try {
         const result = await call(
-          this.bookingGrpc.createBooking({ showtimeId, seatId, userName }),
+          this.bookingGrpc.createBooking({ showtimeId, seatIds, userName, requestId: requestId || '' }),
         );
         return { ...result, gatewayHost: this.hostname, nodeId: this.nodeId };
       } catch (err) {
