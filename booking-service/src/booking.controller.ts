@@ -26,9 +26,9 @@ export class BookingController {
   }
 
   @GrpcMethod('BookingService', 'CreateBooking')
-  async createBooking(data: { showtimeId: string; seatId?: string; seatIds?: string[]; userName: string; requestId?: string }) {
+  async createBooking(data: { showtimeId: string; seatId?: string; seatIds?: string[]; userName: string; requestId?: string; email?: string }) {
     const seatIds = data.seatIds?.length ? data.seatIds : [data.seatId];
-    return this.bookingService.createBooking(data.showtimeId, seatIds, data.userName, data.requestId || undefined).catch((e) => { throw asUnavailable(e); });
+    return this.bookingService.createBooking(data.showtimeId, seatIds, data.userName, data.requestId || undefined, data.email || undefined).catch((e) => { throw asUnavailable(e); });
   }
 
   @GrpcMethod('BookingService', 'GetBooking')

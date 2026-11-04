@@ -5,7 +5,7 @@ import { RpcException } from '@nestjs/microservices';
 import { status } from '@grpc/grpc-js';
 import Redis from 'ioredis';
 import * as os from 'os';
-import { Showtime } from './entities/showtime.entity';
+import { Showtime, seatPrice } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
 
 const MAX_SEATS_PER_BOOKING = Number(process.env.MAX_SEATS_PER_BOOKING || 6);
@@ -180,11 +180,12 @@ export class InventoryService implements OnModuleInit {
   async listShowtimes() {
     const rows = await this.replicaDataSource.query(`
       SELECT s.id, s.movie_name AS "movieName", s.room, s.show_time AS "showTime",
+             s.price_normal AS "priceNormal", s.price_vip AS "priceVip", s.vip_rows AS "vipRows",
              count(se.id)::int AS "totalSeats",
              count(se.id) FILTER (WHERE se.status = 'available')::int AS "availableSeats"
       FROM showtimes s LEFT JOIN seats se ON se.showtime_id = s.id
       WHERE s.id <> '1'
-      GROUP BY s.id ORDER BY s.movie_name, s.show_time`);
+      GROUP BY s.id, s.price_normal, s.price_vip, s.vip_rows ORDER BY s.movie_name, s.show_time`);
     this.stats.replicaReads++;
     return { showtimes: rows };
   }
@@ -291,7 +292,7 @@ export class InventoryService implements OnModuleInit {
         : `Reserved ${seats.list.length} seat(s) via ${strategy === 'pessimistic' ? 'Pessimistic' : 'Optimistic'} Lock`,
       showtimeId: showtime.id,
       movieName: showtime.movieName,
-      seats: seats.list.map((s) => ({ seatId: s.id, seatCode: s.seatCode })),
+      seats: seats.list.map((s) => ({ seatId: s.id, seatCode: s.seatCode, price: seatPrice(showtime, s.seatCode) })),
       replayed: seats.replayed,
       processedByHost: this.hostname,
       timestamp: new Date().toISOString(),

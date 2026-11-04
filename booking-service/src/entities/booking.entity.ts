@@ -22,6 +22,13 @@ export class Booking {
   @Column({ name: 'movie_name', type: 'varchar', length: 255, nullable: true })
   movieName: string | null;
 
+  @Column({ type: 'varchar', length: 254, nullable: true })
+  email: string | null;
+
+  // Giá do inventory tính theo cấu hình suất chiếu (không tin giá client gửi lên)
+  @Column({ type: 'int', nullable: true })
+  price: number | null;
+
   @Column({ name: 'user_name', type: 'varchar', length: 100 })
   userName: string;
 

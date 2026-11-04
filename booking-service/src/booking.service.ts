@@ -1,17 +1,18 @@
-import { Injectable, OnModuleInit, Inject, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Injectable, OnModuleInit, OnModuleDestroy, Inject, Logger } from '@nestjs/common';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { ClientGrpc, ClientProxy, RpcException } from '@nestjs/microservices';
 import { status } from '@grpc/grpc-js';
-import { firstValueFrom, Observable, timeout } from 'rxjs';
+import { firstValueFrom, lastValueFrom, Observable, timeout } from 'rxjs';
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import * as os from 'os';
 import { Booking } from './entities/booking.entity';
+import { OutboxEvent } from './entities/outbox-event.entity';
 
 interface ReservedSeats {
   showtimeId: string;
   movieName: string;
-  seats?: { seatId: string; seatCode: string }[];
+  seats?: { seatId: string; seatCode: string; price?: number }[];
   replayed?: boolean;
 }
 
@@ -26,17 +27,27 @@ const REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 // Namespace cố định để sinh mã vé TẤT ĐỊNH từ (requestId, seatId): gửi lại bao nhiêu lần cũng ra cùng một mã vé
 const BOOKING_NS = '6f1c2a5e-8b7d-4e3f-9a10-2c4b5d6e7f80';
 const INVENTORY_DEADLINE_MS = Number(process.env.INVENTORY_DEADLINE_MS || 2500);
+// Outbox relay: chu kỳ quét, số sự kiện mỗi lượt, hạn chót chờ RabbitMQ xác nhận (publisher confirm)
+const OUTBOX_INTERVAL_MS = Number(process.env.OUTBOX_INTERVAL_MS || 500);
+const OUTBOX_BATCH = 50;
+const PUBLISH_TIMEOUT_MS = 3000;
 
 @Injectable()
-export class BookingService implements OnModuleInit {
+export class BookingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('BookingService');
   private readonly hostname = os.hostname();
   private readonly nodeId = process.env.NODE_ID || 'node1';
   private inventoryGrpc: InventoryGrpcService;
+  private relayTimer: NodeJS.Timeout | null = null;
+  private relayBusy = false;
+  private relayFailing = false;
+  private lastCleanup = 0;
 
   constructor(
     @InjectRepository(Booking)
     private readonly bookingRepo: Repository<Booking>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     @Inject('INVENTORY_PACKAGE')
     private readonly clientGrpc: ClientGrpc,
     @Inject('RABBITMQ_CLIENT')
@@ -45,18 +56,24 @@ export class BookingService implements OnModuleInit {
 
   onModuleInit() {
     this.inventoryGrpc = this.clientGrpc.getService<InventoryGrpcService>('InventoryService');
-    console.log(`[BOOKING-SERVICE] [${this.nodeId}] Initialized on ${this.hostname}. Connected to Inventory gRPC & RabbitMQ.`);
+    this.relayTimer = setInterval(() => this.relayOutbox(), OUTBOX_INTERVAL_MS);
+    this.relayTimer.unref();
+    console.log(`[BOOKING-SERVICE] [${this.nodeId}] Initialized on ${this.hostname}. Connected to Inventory gRPC & RabbitMQ (outbox relay mỗi ${OUTBOX_INTERVAL_MS} ms).`);
+  }
+
+  onModuleDestroy() {
+    if (this.relayTimer) clearInterval(this.relayTimer);
   }
 
   /**
    * Saga đặt vé (1..N ghế, nguyên tử):
    *   1. requestId đã có vé -> trả lại đúng kết quả cũ (idempotent: client/LB gửi lại không bị báo "ghế đã bán")
    *   2. inventory.ReserveSeats  — giữ TẤT CẢ ghế trong một giao dịch, gắn bookingRef = requestId
-   *   3. Lưu vé (mã vé tất định, ON CONFLICT DO NOTHING)
+   *   3. Lưu vé + sự kiện outbox trong CÙNG một giao dịch (mã vé tất định, ON CONFLICT DO NOTHING)
    *      -> lỗi: bước bù trừ inventory.ReleaseSeats nhả đúng các ghế của requestId này
-   *   4. Phát sự kiện booking.confirmed cho từng vé mới
+   *   4. Outbox relay (chạy nền) đẩy sự kiện booking.confirmed sang RabbitMQ, chờ xác nhận rồi mới đánh dấu đã gửi
    */
-  async createBooking(showtimeId: string, seatIds: string[], userName: string, rawRequestId?: string) {
+  async createBooking(showtimeId: string, seatIds: string[], userName: string, rawRequestId?: string, email?: string) {
     const ids = [...new Set((seatIds || []).map((s) => String(s || '').trim()).filter(Boolean))];
     if (!ids.length) {
       throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'Chưa chọn ghế nào' });
@@ -92,7 +109,7 @@ export class BookingService implements OnModuleInit {
     }
     const seats = reserved.seats || [];
 
-    // 3. Lưu vé
+    // 3. Lưu vé + outbox trong một giao dịch
     const rows = seats.map((s) =>
       this.bookingRepo.create({
         id: uuidv5(`${requestId}:${s.seatId}`, BOOKING_NS),
@@ -100,28 +117,57 @@ export class BookingService implements OnModuleInit {
         seatId: s.seatId,
         seatCode: s.seatCode,
         movieName: reserved.movieName,
+        price: s.price ?? null,
         showtimeId,
         userName,
+        email: email || null,
         status: 'CONFIRMED',
       }),
     );
-    let insertedIds: Set<string>;
+    let inserted = 0;
     try {
-      const result = await this.bookingRepo
-        .createQueryBuilder()
-        .insert()
-        .into(Booking)
-        .values(rows)
-        .orIgnore() // một bản sao khác đang xử lý cùng requestId đã ghi trước -> không tạo trùng
-        .returning(['id'])
-        .execute();
-      insertedIds = new Set((result.raw || []).map((r: any) => r.id));
+      inserted = await this.dataSource.transaction(async (manager) => {
+        const result = await manager
+          .createQueryBuilder()
+          .insert()
+          .into(Booking)
+          .values(rows)
+          .orIgnore() // một bản sao khác đang xử lý cùng requestId đã ghi trước -> không tạo trùng
+          .returning(['id', 'created_at'])
+          .execute();
+        const fresh: { id: string; created_at: Date }[] = result.raw || [];
+        if (fresh.length) {
+          await manager.insert(
+            OutboxEvent,
+            fresh.map((r): Partial<OutboxEvent> => {
+              const b = rows.find((x) => x.id === r.id)!;
+              return {
+                id: uuidv4(),
+                pattern: 'booking.confirmed',
+                payload: {
+                  bookingId: b.id,
+                  requestId,
+                  seatId: b.seatId,
+                  seatCode: b.seatCode,
+                  movieName: b.movieName,
+                  price: b.price,
+                  showtimeId,
+                  userName,
+                  email: b.email,
+                  status: 'CONFIRMED',
+                  createdAt: new Date(r.created_at).toISOString(),
+                  processedByHost: this.hostname,
+                },
+              };
+            }) as any[],
+          );
+        }
+        return fresh.length;
+      });
     } catch (err) {
       // Lệnh COMMIT có thể đã thành công dù kết nối đứt -> kiểm tra trước khi nhả ghế
       const committed = await this.bookingRepo.find({ where: { requestId } }).catch(() => [] as Booking[]);
-      if (committed.length === rows.length) {
-        insertedIds = new Set(committed.map((b) => b.id));
-      } else {
+      if (committed.length !== rows.length) {
         await this.compensate(showtimeId, ids, requestId, `save failed: ${err?.message}`);
         throw new RpcException({
           code: status.UNAVAILABLE,
@@ -131,31 +177,64 @@ export class BookingService implements OnModuleInit {
     }
 
     const saved = await this.bookingRepo.find({ where: { requestId } });
+    if (inserted) setImmediate(() => this.relayOutbox()); // gửi ngay, không đợi chu kỳ quét
+    return this.toResponse(saved, requestId, inserted === 0);
+  }
 
-    // 4. Phát sự kiện cho các vé mới ghi (RabbitMQ Quorum Queue — Asynchronous Decoupling)
-    for (const b of saved.filter((x) => insertedIds.has(x.id))) {
-      const eventPayload = {
-        bookingId: b.id,
-        requestId,
-        seatId: b.seatId,
-        seatCode: b.seatCode,
-        movieName: b.movieName,
-        showtimeId,
-        userName,
-        status: b.status,
-        createdAt: b.createdAt ? b.createdAt.toISOString() : new Date().toISOString(),
-        processedByHost: this.hostname,
-        timestamp: new Date().toISOString(),
-      };
-      try {
-        this.rabbitClient.emit('booking.confirmed', eventPayload);
-        console.log(`[BOOKING-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Published event booking.confirmed user=${userName} booking=${b.id}`);
-      } catch (err) {
-        console.error(`RabbitMQ publish error: ${err.message}`);
+  /**
+   * Outbox relay: lấy sự kiện chưa gửi (FOR UPDATE SKIP LOCKED -> nhiều bản sao booking-service
+   * không gửi trùng nhau), publish và chờ RabbitMQ xác nhận, rồi mới đánh dấu sent_at.
+   * Đảm bảo "ít nhất một lần" (at-least-once); notification-service tự bỏ qua bản trùng.
+   */
+  private async relayOutbox() {
+    if (this.relayBusy) return;
+    this.relayBusy = true;
+    try {
+      const sent = await this.dataSource.transaction(async (manager) => {
+        const pending: OutboxEvent[] = await manager
+          .getRepository(OutboxEvent)
+          .createQueryBuilder('e')
+          .where('e.sent_at IS NULL')
+          .orderBy('e.created_at', 'ASC')
+          .limit(OUTBOX_BATCH)
+          .setLock('pessimistic_write')
+          .setOnLocked('skip_locked')
+          .getMany();
+        let count = 0;
+        let publishError: any = null;
+        for (const ev of pending) {
+          try {
+            await lastValueFrom(
+              this.rabbitClient.emit(ev.pattern, { ...ev.payload, timestamp: new Date().toISOString() }).pipe(timeout(PUBLISH_TIMEOUT_MS)),
+              { defaultValue: undefined },
+            );
+          } catch (err) {
+            // Dừng lượt này nhưng vẫn COMMIT các sự kiện đã gửi xong, để không gửi lại chúng
+            await manager.increment(OutboxEvent, { id: ev.id }, 'attempts', 1);
+            publishError = err;
+            break;
+          }
+          await manager.update(OutboxEvent, { id: ev.id }, { sentAt: new Date() });
+          count++;
+          console.log(`[BOOKING-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Published event ${ev.pattern} user=${ev.payload.userName} booking=${ev.payload.bookingId}`);
+        }
+        return { count, publishError };
+      });
+      if (sent.publishError) throw sent.publishError;
+      if (this.relayFailing) this.logger.log('[OUTBOX] RabbitMQ/CSDL đã trở lại — tiếp tục gửi sự kiện');
+      this.relayFailing = false;
+      if (Date.now() - this.lastCleanup > 10 * 60_000) {
+        this.lastCleanup = Date.now();
+        await this.dataSource.query(`DELETE FROM outbox_events WHERE sent_at < now() - interval '1 day'`);
       }
+      return sent.count;
+    } catch (err) {
+      if (!this.relayFailing) this.logger.warn(`[OUTBOX] Chưa gửi được sự kiện (${err?.message}) — sẽ thử lại`);
+      this.relayFailing = true;
+      return 0;
+    } finally {
+      this.relayBusy = false;
     }
-
-    return this.toResponse(saved, requestId, insertedIds.size === 0);
   }
 
   // Cùng requestId nhưng khác suất/ghế -> client dùng lại khoá sai cách
@@ -199,7 +278,8 @@ export class BookingService implements OnModuleInit {
       userName: first.userName,
       status: first.status,
       createdAt: iso(first.createdAt),
-      tickets: sorted.map((b) => ({ bookingId: b.id, seatId: b.seatId, seatCode: b.seatCode, createdAt: iso(b.createdAt) })),
+      tickets: sorted.map((b) => ({ bookingId: b.id, seatId: b.seatId, seatCode: b.seatCode, createdAt: iso(b.createdAt), price: b.price ?? 0 })),
+      totalPrice: sorted.reduce((t, b) => t + (b.price ?? 0), 0),
       processedByHost: this.hostname,
       timestamp: new Date().toISOString(),
     };
@@ -216,6 +296,7 @@ export class BookingService implements OnModuleInit {
       seatCode: booking.seatCode || '',
       movieName: booking.movieName || '',
       requestId: booking.requestId || '',
+      price: booking.price ?? 0,
       showtimeId: booking.showtimeId,
       userName: booking.userName,
       status: booking.status,

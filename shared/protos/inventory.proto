@@ -23,6 +23,9 @@ message ShowtimeResponse {
   string movieName = 2;
   string room = 3;
   string showTime = 4;
+  int32 priceNormal = 5;
+  int32 priceVip = 6;
+  string vipRows = 7;
 }
 
 message SeatItem {
@@ -76,6 +79,9 @@ message ShowtimeSummary {
   string showTime = 4;
   int32 totalSeats = 5;
   int32 availableSeats = 6;
+  int32 priceNormal = 7;
+  int32 priceVip = 8;
+  string vipRows = 9;
 }
 
 message ShowtimesResponse {
@@ -93,6 +99,7 @@ message ReserveSeatsRequest {
 message ReservedSeat {
   string seatId = 1;
   string seatCode = 2;
+  int32 price = 3;
 }
 
 message ReserveSeatsResponse {

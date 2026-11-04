@@ -16,6 +16,8 @@ message CreateBookingRequest {
   repeated string seatIds = 4;
   // Khoá idempotency: client gửi lại (timeout, LB retry) với cùng requestId không tạo vé mới
   string requestId = 5;
+  // Email nhận vé (tuỳ chọn với client demo, bắt buộc trên trang web)
+  string email = 6;
 }
 
 message Ticket {
@@ -23,6 +25,7 @@ message Ticket {
   string seatId = 2;
   string seatCode = 3;
   string createdAt = 4;
+  int32 price = 5;
 }
 
 message CreateBookingResponse {
@@ -40,6 +43,7 @@ message CreateBookingResponse {
   repeated Ticket tickets = 12;
   bool replayed = 13;
   string requestId = 14;
+  int32 totalPrice = 15;
 }
 
 message GetBookingRequest {
@@ -57,6 +61,7 @@ message BookingResponse {
   string seatCode = 8;
   string movieName = 9;
   string requestId = 10;
+  int32 price = 11;
 }
 
 message ResetBookingRequest {}

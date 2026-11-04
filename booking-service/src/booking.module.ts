@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import { BookingController } from './booking.controller';
 import { BookingService } from './booking.service';
 import { Booking } from './entities/booking.entity';
+import { OutboxEvent } from './entities/outbox-event.entity';
 
 // Resolve proto path
 let protoPath = process.env.INVENTORY_PROTO_PATH;
@@ -28,10 +29,10 @@ if (!protoPath) {
       username: process.env.DB_USER || 'postgres',
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_NAME || 'booking_db',
-      entities: [Booking],
+      entities: [Booking, OutboxEvent],
       synchronize: true, // Auto-create tables for demo
     }),
-    TypeOrmModule.forFeature([Booking]),
+    TypeOrmModule.forFeature([Booking, OutboxEvent]),
     ClientsModule.register([
       {
         name: 'INVENTORY_PACKAGE',

@@ -17,9 +17,9 @@
     --gold: #f5c451;
     --ok: #46c37b;
     --warn: #f0a33a;
-    --seat: #3a3343;
-    --seat-vip: #4a3a2a;
-    --seat-sold: #26212c;
+    --seat: #4a4255;
+    --seat-vip: #6b4f2c;
+    --seat-sold: #1a171f;
     --radius: 14px;
   }
   * { box-sizing: border-box; }
@@ -28,6 +28,8 @@
   a { color: inherit; }
   button { font: inherit; cursor: pointer; }
   button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
   header { position: sticky; top: 0; z-index: 10; background: rgba(14, 12, 17, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
   .bar { max-width: 1180px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 22px; }
@@ -38,13 +40,13 @@
   nav a { text-decoration: none; padding: 7px 12px; border-radius: 8px; color: var(--muted); font-weight: 600; }
   nav a.active, nav a:hover { color: var(--ink); background: var(--bg-2); }
   .grow { flex: 1; }
-  .server { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
+  /* Chip "Phục vụ bởi Máy 1/2" chỉ hiện ở chế độ demo (?demo=1): người dùng thật không cần biết hạ tầng */
+  .server { display: none; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
+  body.demo .server { display: flex; }
   .server b { color: var(--ink); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(70, 195, 123, .18); }
   .dot.bad { background: var(--red); box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
-  .syslink { font-size: 12.5px; color: var(--muted); text-decoration: none; border: 1px solid var(--line); padding: 5px 11px; border-radius: 999px; }
-  .syslink:hover { color: var(--ink); }
 
   .alert { display: none; background: #3a2414; color: #ffd9a8; border-bottom: 1px solid #5c3a1c; }
   .alert.show { display: block; }
@@ -54,6 +56,8 @@
   main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 26px 20px 50px; }
   footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
   footer div { max-width: 1180px; margin: 0 auto; padding: 16px 20px; display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
+  #footStat { display: none; }
+  body.demo #footStat { display: inline; }
 
   h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
   h2 { font-size: 21px; margin: 0 0 14px; }
@@ -84,19 +88,21 @@
   .booking { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
   .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
   .screen { height: 34px; margin: 4px auto 26px; max-width: 520px; border-top: 4px solid #d8d0e0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; text-align: center; padding-top: 8px; font-size: 12px; letter-spacing: 4px; color: var(--muted); box-shadow: 0 -14px 30px -18px rgba(255, 255, 255, .45); }
-  .seats { display: grid; gap: 8px; justify-content: center; overflow-x: auto; padding-bottom: 6px; }
-  .row { display: flex; gap: 7px; align-items: center; }
-  .row .lbl { width: 18px; color: var(--muted); font-size: 12px; text-align: center; }
-  .gap { width: 16px; }
-  .seat { width: 34px; height: 30px; border-radius: 7px 7px 4px 4px; border: 1px solid transparent; background: var(--seat); color: #cfc6d6; font-size: 11px; font-weight: 600; padding: 0; transition: background .12s, transform .12s; }
-  .seat.vip { background: var(--seat-vip); color: #f3d9a6; }
+  /* Sơ đồ ghế cuộn ngang trên màn hình hẹp thay vì thu ghế quá nhỏ */
+  .seats { display: grid; gap: 8px; justify-content: safe center; overflow-x: auto; padding: 4px 2px 8px; }
+  .row { display: flex; gap: 7px; align-items: center; flex: none; }
+  .row .lbl { width: 18px; color: var(--muted); font-size: 12px; text-align: center; flex: none; }
+  .gap { width: 16px; flex: none; }
+  .seat { width: 34px; height: 30px; flex: none; border-radius: 7px 7px 4px 4px; border: 1px solid transparent; background: var(--seat); color: #e4dcea; font-size: 11px; font-weight: 600; padding: 0; transition: background .12s, transform .12s; }
+  .seat.vip { background: var(--seat-vip); color: #ffe6b8; }
   .seat:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--red); }
-  .seat.sel { background: var(--red); color: #fff; }
-  .seat.sold { background: var(--seat-sold); color: #4a4252; }
+  .seat.sel { background: var(--red); color: #fff; box-shadow: 0 0 0 2px #fff inset; }
+  /* Ghế đã bán: nền tối + dấu ✕ + viền nét đứt -> không chỉ phân biệt bằng màu */
+  .seat.sold { background: var(--seat-sold); color: #6f6679; border: 1px dashed #3e3746; font-size: 13px; }
   .seat.flash { animation: flash 1.2s ease-out; }
   @keyframes flash { 0% { background: var(--gold); color: #000; } 100% { background: var(--seat-sold); } }
   .legend { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 18px; font-size: 13px; color: var(--muted); }
-  .legend i { display: inline-block; width: 16px; height: 14px; border-radius: 4px 4px 2px 2px; vertical-align: -2px; margin-right: 6px; }
+  .legend i { display: inline-grid; place-items: center; width: 18px; height: 16px; border-radius: 4px 4px 2px 2px; vertical-align: -3px; margin-right: 6px; font-style: normal; font-size: 10px; }
   .live { font-size: 12.5px; color: var(--muted); text-align: center; margin-top: 10px; }
 
   .sum h3 { margin: 0 0 2px; font-size: 19px; }
@@ -110,14 +116,18 @@
   label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
   input { width: 100%; background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); border-radius: 9px; padding: 10px 12px; font: inherit; }
   input:focus { outline: none; border-color: var(--red); }
+  input[aria-invalid="true"] { border-color: var(--warn); }
+  .field-err { font-size: 12.5px; color: var(--warn); margin-top: 4px; min-height: 0; }
   .btn { width: 100%; margin-top: 16px; border: 0; border-radius: 10px; padding: 13px; font-weight: 700; font-size: 16px; background: var(--red); color: #fff; }
   .btn:hover:not(:disabled) { background: #f05a5f; }
   .btn:disabled { background: #4a2a2d; color: #b9a2a4; }
   .btn.ghost { background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); }
+  .btn.warn { background: var(--warn); color: #1d1206; }
   .hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
   .msg { margin-top: 12px; font-size: 14px; border-radius: 9px; padding: 9px 12px; display: none; }
   .msg.show { display: block; }
   .msg.err { background: #3a1517; color: #ffc2c4; }
+  .msg.warn { background: #3a2414; color: #ffd9a8; }
   .msg.ok { background: #14301f; color: #b6f0cb; }
 
   .tickets { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
@@ -144,10 +154,11 @@
   .modal .box { width: min(560px, 100%); max-height: 90vh; overflow: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
   .modal h2 { display: flex; align-items: center; gap: 10px; }
   .modal .tickets { grid-template-columns: 1fr; }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: #2b2431; border: 1px solid var(--line); color: var(--ink); padding: 11px 18px; border-radius: 10px; opacity: 0; transition: .25s; z-index: 30; max-width: calc(100% - 32px); }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: #2b2431; border: 1px solid var(--line); color: var(--ink); padding: 11px 18px; border-radius: 10px; opacity: 0; transition: .25s; z-index: 30; max-width: calc(100% - 32px); pointer-events: none; }
   .toast.show { opacity: 1; transform: translateX(-50%); }
   .skeleton { height: 220px; border-radius: var(--radius); background: linear-gradient(90deg, var(--card), var(--bg-2), var(--card)); background-size: 200% 100%; animation: sk 1.2s infinite linear; }
   @keyframes sk { to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
   @media (max-width: 900px) {
     .booking { grid-template-columns: 1fr; }
@@ -155,7 +166,6 @@
   }
   @media (max-width: 640px) {
     .bar { gap: 10px; padding: 10px 16px; flex-wrap: wrap; }
-    .syslink { display: none; }
     main { padding: 18px 16px 40px; }
     .movie { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; padding: 12px; }
     .poster { font-size: 13px; padding: 8px; }
@@ -163,21 +173,25 @@
     .movie p { display: none; }
     .time { min-width: 0; padding: 6px 10px; }
     .panel { padding: 14px 10px; }
-    .seat { width: 23px; height: 22px; font-size: 9px; border-radius: 5px 5px 3px 3px; }
-    .row { gap: 3px; }
-    .row .lbl { width: 13px; font-size: 10px; }
-    .gap { width: 6px; }
+    /* Ghế vẫn đủ lớn để chạm (≈ 32 px); sơ đồ cuộn ngang nếu không vừa */
+    .seat { width: 32px; height: 32px; font-size: 11px; }
+    .row { gap: 5px; }
+    .row .lbl { width: 14px; font-size: 11px; }
+    .gap { width: 10px; }
     .legend { gap: 6px 14px; font-size: 12px; }
     .tickets { grid-template-columns: 1fr; }
+    .lookup { flex-direction: column; }
+    .lookup .btn { padding: 11px; }
     h1 { font-size: 24px; }
   }
 </style>
 </head>
 <body>
+<a class="sr-only" href="#view">Bỏ qua tới nội dung chính</a>
 <header>
   <div class="bar">
-    <a class="logo" href="#/"><i>▶</i>PTIT <span>Cinema</span></a>
-    <nav>
+    <a class="logo" href="#/"><i aria-hidden="true">▶</i>PTIT <span>Cinema</span></a>
+    <nav aria-label="Điều hướng chính">
       <a href="#/" data-nav="home">Phim đang chiếu</a>
       <a href="#/ve" data-nav="tickets">Vé của tôi</a>
     </nav>
@@ -186,10 +200,10 @@
       <span class="dot" id="srvDot"></span><span>Phục vụ bởi <b id="srvNode">…</b><span class="host" id="srvHost"></span></span>
     </div>
   </div>
-  <div class="alert" id="alert"><div id="alertText"></div></div>
+  <div class="alert" id="alert" role="status" aria-live="polite"><div id="alertText"></div></div>
 </header>
 
-<main id="view"></main>
+<main id="view" tabindex="-1"></main>
 
 <footer>
   <div>
@@ -198,12 +212,12 @@
   </div>
 </footer>
 
-<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
-<div class="toast" id="toast"></div>
+<div class="modal" id="modal"><div class="box" id="modalBox" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 // ---------------------------------------------------------------------------------------------
-// Dữ liệu hiển thị của phim (suất chiếu, ghế, vé đều lấy từ hệ thống qua API)
+// Dữ liệu hiển thị của phim (suất chiếu, ghế, giá vé đều lấy từ hệ thống qua API)
 const MOVIES = {
   'Mắt Bão': { genre: 'Hành động · Thảm hoạ', minutes: 128, age: 'T13', tag: 'Bom tấn', colors: ['#1f4e7a', '#0a1422'],
     plot: 'Một kỹ sư khí tượng phát hiện cơn bão lớn nhất thế kỷ đang đổi hướng thẳng vào thành phố ven biển, và cô chỉ còn 36 giờ để thuyết phục cả thành phố sơ tán.' },
@@ -214,20 +228,36 @@ const MOVIES = {
   'Mùa Hè Ở Hội An': { genre: 'Gia đình · Hài', minutes: 96, age: 'P', tag: 'Gia đình', colors: ['#a3601b', '#2a1405'],
     plot: 'Ba anh em bất đắc dĩ phải về quê ngoại trông tiệm đèn lồng suốt mùa hè, và tiệm sắp bị bán nếu họ không cứu được nó.' },
 };
-const PRICE = { normal: 85000, vip: 110000 };
-const VIP_ROWS = 'EF';
+// Giá mặc định chỉ dùng khi server chưa trả cấu hình giá (bản cũ); giá thật do server tính khi đặt vé
+const DEFAULT_PRICE = { priceNormal: 85000, priceVip: 110000, vipRows: 'EF' };
 const MAX_SEATS = 6;
 const NODE_LABEL = { node1: 'Máy 1', node2: 'Máy 2' };
+const STATUS_LABEL = { CONFIRMED: 'Đã xác nhận', CANCELLED: 'Đã huỷ' };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Chế độ demo (?demo=1 bật, ?demo=0 tắt, nhớ trong trình duyệt): hiện máy chủ phục vụ + thông báo kỹ thuật
+const DEMO = (() => {
+  const q = new URLSearchParams(location.search).get('demo');
+  try {
+    if (q === '1') localStorage.setItem('ptit-demo', '1');
+    if (q === '0') localStorage.removeItem('ptit-demo');
+    return localStorage.getItem('ptit-demo') === '1';
+  } catch { return q === '1'; }
+})();
+document.body.classList.toggle('demo', DEMO);
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = (n) => n.toLocaleString('vi-VN') + ' đ';
+const money = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
 const meta = (name) => MOVIES[name] || { genre: 'Phim', minutes: 110, age: 'P', tag: 'Phim', colors: ['#444', '#111'], plot: '' };
-const seatPrice = (code) => (VIP_ROWS.includes(code[0]) ? PRICE.vip : PRICE.normal);
+const priceCfg = (st) => ({ ...DEFAULT_PRICE, ...Object.fromEntries(Object.entries(st || {}).filter(([k, v]) => k in DEFAULT_PRICE && v)) });
+const isVip = (st, code) => priceCfg(st).vipRows.includes(code[0]);
+const seatPrice = (st, code) => (isVip(st, code) ? priceCfg(st).priceVip : priceCfg(st).priceNormal);
 const today = () => new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
+const serverMsg = (data) => (Array.isArray(data?.message) ? data.message.join('. ') : data?.message) || '';
 
 // ---------------------------------------------------------------------------------------------
-// Gọi API qua bộ cân bằng tải; ghi lại máy nào đã phục vụ để hiển thị tính trong suốt
+// Gọi API qua bộ cân bằng tải; ghi lại máy nào đã phục vụ (hiển thị ở chế độ demo)
 let downSince = null;
 async function api(path, opts = {}) {
   const t0 = performance.now();
@@ -235,8 +265,9 @@ async function api(path, opts = {}) {
   try {
     res = await fetch(path, { cache: 'no-store', ...opts, headers: { 'Content-Type': 'application/json' } });
   } catch {
-    setAlert('err', 'Không kết nối được tới hệ thống. Kiểm tra mạng Wi-Fi, trang sẽ tự thử lại…');
+    setAlert('err', 'Không kết nối được tới hệ thống. Kiểm tra kết nối mạng — trang sẽ tự thử lại.');
     $('srvDot').className = 'dot bad';
+    downSince ??= Date.now();
     return { status: 0, data: null };
   }
   const ms = Math.round(performance.now() - t0);
@@ -249,10 +280,16 @@ async function api(path, opts = {}) {
   if (res.status >= 500 || data?.success === false) {
     downSince ??= Date.now();
     $('srvDot').className = 'dot bad';
-    setAlert('warn', 'Hệ thống đang chuyển sang máy chủ dự phòng — dữ liệu của bạn an toàn, vui lòng thử lại sau vài giây.');
+    setAlert('warn', DEMO
+      ? 'Hệ thống đang chuyển sang máy chủ dự phòng — dữ liệu của bạn an toàn, vui lòng thử lại sau vài giây.'
+      : 'Hệ thống đang bận, vui lòng thử lại sau vài giây. Vé đã đặt của bạn vẫn an toàn.');
   } else {
     $('srvDot').className = 'dot ok';
-    if (downSince) { toast(`Hệ thống đã hoạt động trở lại sau ${Math.round((Date.now() - downSince) / 1000)} giây`); downSince = null; }
+    if (downSince) {
+      const sec = Math.round((Date.now() - downSince) / 1000);
+      toast(DEMO ? `Hệ thống đã hoạt động trở lại sau ${sec} giây` : 'Hệ thống đã hoạt động bình thường trở lại');
+      downSince = null;
+    }
     setAlert(null);
   }
   return { status: res.status, data, ms };
@@ -274,60 +311,85 @@ function toast(text) {
 // Vé đã đặt được lưu trong trình duyệt này; trạng thái thật được kiểm tra lại với hệ thống
 const store = {
   get() { try { return JSON.parse(localStorage.getItem('ptit-cinema-tickets') || '[]'); } catch { return []; } },
-  add(list) { try { localStorage.setItem('ptit-cinema-tickets', JSON.stringify([...list, ...store.get()].slice(0, 50))); } catch {} },
-  name() { try { return localStorage.getItem('ptit-cinema-name') || ''; } catch { return ''; } },
-  setName(n) { try { localStorage.setItem('ptit-cinema-name', n); } catch {} },
+  add(list) {
+    const old = store.get();
+    const fresh = list.filter((t) => !old.some((x) => x.bookingId === t.bookingId));
+    try { localStorage.setItem('ptit-cinema-tickets', JSON.stringify([...fresh, ...old].slice(0, 50))); } catch {}
+  },
+  profile() { try { return JSON.parse(localStorage.getItem('ptit-cinema-profile') || 'null') || { name: localStorage.getItem('ptit-cinema-name') || '', email: '' }; } catch { return { name: '', email: '' }; } },
+  setProfile(p) { try { localStorage.setItem('ptit-cinema-profile', JSON.stringify(p)); } catch {} },
 };
+
+// Danh sách suất chiếu (id -> giờ, phòng, phim) dùng chung cho trang chủ và trang vé
+let showtimeIndex = {};
+async function loadShowtimes() {
+  const r = await api('/showtimes');
+  const list = r.data?.showtimes || [];
+  if (list.length) showtimeIndex = Object.fromEntries(list.map((s) => [s.id, s]));
+  return { ...r, list };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Router theo hash: #/  ·  #/suat/<id>  ·  #/ve
-let pollTimer = null;
+let pollTimer = null, retryTimer = null;
 function route() {
   clearTimeout(pollTimer);
-  closeModal();
+  clearTimeout(retryTimer);
+  closeModal(false);
   const h = location.hash.replace(/^#/, '') || '/';
   const m = h.match(/^\/suat\/([\w-]+)/);
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === (h.startsWith('/ve') ? 'tickets' : m ? '' : 'home')));
+  document.querySelectorAll('nav a').forEach((a) => {
+    const on = a.dataset.nav === (h.startsWith('/ve') ? 'tickets' : m ? '' : 'home');
+    a.classList.toggle('active', on);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  });
   window.scrollTo(0, 0);
   if (m) return showtimePage(m[1]);
   if (h.startsWith('/ve')) return ticketsPage();
   return homePage();
 }
 window.addEventListener('hashchange', route);
+const onHome = () => /^\/?$/.test(location.hash.replace(/^#/, ''));
 
 function poster(name, big) {
   const mv = meta(name);
-  return `<div class="poster" style="background:linear-gradient(160deg, ${mv.colors[0]}, ${mv.colors[1]})${big ? ';width:120px;font-size:15px' : ''}">
+  return `<div class="poster" aria-hidden="true" style="background:linear-gradient(160deg, ${mv.colors[0]}, ${mv.colors[1]})${big ? ';width:120px;font-size:15px' : ''}">
     <span class="age">${mv.age}</span><small>${esc(mv.tag)}</small>${esc(name)}</div>`;
 }
 
 // ---------------------------------------------------------------------------------------------
-async function homePage() {
-  $('view').innerHTML = `
-    <section class="hero">
-      <h1>Phim đang chiếu hôm nay</h1>
-      <p>${today()} · Chọn suất chiếu, chọn ghế và nhận vé ngay. Ghế được cập nhật trực tiếp — người khác vừa đặt là bạn thấy liền.</p>
-    </section>
-    <div class="movies" id="movies"><div class="skeleton"></div><div class="skeleton"></div></div>`;
-  const { data } = await api('/showtimes');
-  if (location.hash.replace(/^#/, '') && !/^\/?$/.test(location.hash.replace(/^#/, ''))) return;
-  const list = data?.showtimes || [];
+async function homePage(attempt = 0) {
+  if (!attempt) {
+    $('view').innerHTML = `
+      <section class="hero">
+        <h1>Phim đang chiếu hôm nay</h1>
+        <p>${today()} · Chọn suất chiếu, chọn ghế và nhận vé ngay. Ghế được cập nhật trực tiếp — người khác vừa đặt là bạn thấy liền.</p>
+      </section>
+      <div class="movies" id="movies" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></div>`;
+  }
+  const { list } = await loadShowtimes();
+  if (!onHome()) return;
   if (!list.length) {
-    $('movies').innerHTML = `<div class="empty">Chưa tải được lịch chiếu.<br><br><button class="btn ghost" onclick="route()">Thử lại</button></div>`;
+    // Tự thử lại (thưa dần) thay vì bắt người dùng bấm
+    const wait = Math.min(5 * (attempt + 1), 30);
+    $('movies').innerHTML = `<div class="empty">Chưa tải được lịch chiếu. Đang tự thử lại sau ${wait} giây…<br><br><button class="btn ghost" onclick="route()">Thử lại ngay</button></div>`;
+    retryTimer = setTimeout(() => { if (onHome()) homePage(attempt + 1); }, wait * 1000);
     return;
   }
   const byMovie = {};
   list.forEach((s) => (byMovie[s.movieName] ||= []).push(s));
+  $('movies').removeAttribute('aria-busy');
   $('movies').innerHTML = Object.entries(byMovie).map(([name, shows]) => {
     const mv = meta(name);
-    return `<article class="movie">
+    return `<article class="movie" aria-labelledby="mv-${esc(shows[0].id)}">
       ${poster(name)}
       <div>
-        <h3>${esc(name)}</h3>
+        <h3 id="mv-${esc(shows[0].id)}">${esc(name)}</h3>
         <div class="meta"><span>${esc(mv.genre)}</span><span>${mv.minutes} phút</span><span>${mv.age}</span><span>${esc(shows[0].room)}</span></div>
         <p>${esc(mv.plot)}</p>
         <div class="times">${shows.map((s) => `
-          <a class="time ${s.availableSeats ? '' : 'full'}" href="#/suat/${encodeURIComponent(s.id)}">
+          <a class="time ${s.availableSeats ? '' : 'full'}" href="#/suat/${encodeURIComponent(s.id)}" ${s.availableSeats ? '' : 'aria-disabled="true" tabindex="-1"'}
+             aria-label="Suất ${esc(s.showTime)}, ${s.availableSeats ? `còn ${s.availableSeats} trên ${s.totalSeats} ghế, giá từ ${money(priceCfg(s).priceNormal)}` : 'hết vé'}">
             <b>${esc(s.showTime)}</b>
             <small class="left ${s.availableSeats < 10 ? 'low' : ''}">${s.availableSeats ? `Còn ${s.availableSeats}/${s.totalSeats} ghế` : 'Hết vé'}</small>
           </a>`).join('')}
@@ -338,11 +400,11 @@ async function homePage() {
 }
 
 // ---------------------------------------------------------------------------------------------
-let cur = null; // { id, showtime, seats: Map(code -> seat), selected: Set(code) }
+let cur = null; // { id, showtime, seats: Map(code -> seat), selected: Set(code), busy, sig }
 
 async function showtimePage(id) {
-  cur = { id, showtime: null, seats: new Map(), selected: new Set(), busy: false };
-  $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="skeleton"></div>`;
+  cur = { id, showtime: null, seats: new Map(), selected: new Set(), busy: false, sig: '' };
+  $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="skeleton" aria-busy="true"></div>`;
   await loadSeats(true);
 }
 
@@ -350,7 +412,7 @@ const sortSeats = (a, b) => a.seatCode[0].localeCompare(b.seatCode[0]) || parseI
 
 async function loadSeats(first) {
   const me = cur;
-  const { data } = await api(`/movies/${encodeURIComponent(me.id)}`);
+  const { status, data } = await api(`/movies/${encodeURIComponent(me.id)}`);
   if (cur !== me) return;
   if (data?.showtime && data.seats) {
     const next = new Map(data.seats.slice().sort(sortSeats).map((s) => [s.seatCode, s]));
@@ -366,82 +428,135 @@ async function loadSeats(first) {
     me.seats = next;
     if (first) renderBooking(); else renderSeats();
   } else if (first) {
-    $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="empty">${esc(data?.message || 'Không tải được suất chiếu này.')}<br><br><button class="btn ghost" onclick="route()">Thử lại</button></div>`;
+    const text = status === 404 ? 'Suất chiếu này không còn tồn tại.' : 'Chưa tải được sơ đồ ghế — trang sẽ tự thử lại.';
+    $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="empty">${esc(text)}<br><br><button class="btn ghost" onclick="route()">Thử lại ngay</button></div>`;
+    if (status !== 404) pollTimer = setTimeout(() => { if (cur === me) loadSeats(true); }, 5000);
     return;
   }
-  // Cập nhật sơ đồ ghế mỗi 3 giây khi tab đang mở
-  pollTimer = setTimeout(() => { if (cur === me) (document.hidden ? (pollTimer = setTimeout(() => loadSeats(false), 3000)) : loadSeats(false)); }, 3000);
+  // Cập nhật sơ đồ ghế mỗi 3 giây khi tab đang mở (tab ẩn thì chờ tới khi hiện lại)
+  pollTimer = setTimeout(function tick() {
+    if (cur !== me) return;
+    if (document.hidden) { pollTimer = setTimeout(tick, 3000); return; }
+    loadSeats(false);
+  }, 3000);
 }
 
 function renderBooking() {
-  const st = cur.showtime, mv = meta(st.movieName);
+  const st = cur.showtime, mv = meta(st.movieName), cfg = priceCfg(st);
+  const profile = store.profile();
   $('view').innerHTML = `
     <a class="back" href="#/">← Tất cả phim</a>
     <div class="booking">
-      <section class="panel">
-        <h2>Chọn ghế</h2>
-        <div class="screen">MÀN HÌNH</div>
-        <div class="seats" id="seats"></div>
+      <section class="panel" aria-labelledby="pickTitle">
+        <h2 id="pickTitle">Chọn ghế</h2>
+        <div class="screen" aria-hidden="true">MÀN HÌNH</div>
+        <div class="seats" id="seats" role="group" aria-label="Sơ đồ ghế, màn hình ở phía trên"></div>
         <div class="legend">
-          <span><i style="background:var(--seat)"></i>Thường ${money(PRICE.normal)}</span>
-          <span><i style="background:var(--seat-vip)"></i>VIP ${money(PRICE.vip)}</span>
-          <span><i style="background:var(--red)"></i>Đang chọn</span>
-          <span><i style="background:var(--seat-sold)"></i>Đã bán</span>
+          <span><i style="background:var(--seat)"></i>Thường ${money(cfg.priceNormal)}</span>
+          ${cfg.vipRows ? `<span><i style="background:var(--seat-vip)"></i>VIP (hàng ${esc(cfg.vipRows.split('').join(', '))}) ${money(cfg.priceVip)}</span>` : ''}
+          <span><i style="background:var(--red);box-shadow:0 0 0 2px #fff inset"></i>Đang chọn</span>
+          <span><i style="background:var(--seat-sold);border:1px dashed #3e3746;color:#6f6679">✕</i>Đã bán</span>
         </div>
-        <div class="live" id="live"></div>
+        <div class="live" id="live" aria-live="polite"></div>
       </section>
-      <aside class="panel sum">
+      <aside class="panel sum" aria-labelledby="sumTitle">
         <div style="display:flex;gap:14px">${poster(st.movieName, true)}
-          <div><h3>${esc(st.movieName)}</h3><div class="muted" style="font-size:13px">${esc(mv.genre)} · ${mv.minutes} phút</div></div>
+          <div><h3 id="sumTitle">${esc(st.movieName)}</h3><div class="muted" style="font-size:13px">${esc(mv.genre)} · ${mv.minutes} phút</div></div>
         </div>
         <dl>
           <dt>Suất chiếu</dt><dd><b>${esc(st.showTime)}</b> · ${today()}</dd>
           <dt>Phòng</dt><dd>${esc(st.room)}</dd>
           <dt>Ghế</dt><dd><div class="chips" id="chips"><span class="muted">Chưa chọn</span></div></dd>
         </dl>
-        <div class="total"><span>Tổng cộng</span><b id="total">0 đ</b></div>
+        <div class="total"><span>Tổng cộng</span><b id="total" aria-live="polite">0 đ</b></div>
         <label for="name">Họ tên người nhận vé</label>
-        <input id="name" maxlength="60" placeholder="Ví dụ: Nguyễn Văn An" autocomplete="name" value="${esc(store.name())}">
+        <input id="name" maxlength="100" placeholder="Ví dụ: Nguyễn Văn An" autocomplete="name" value="${esc(profile.name)}">
+        <label for="email">Email nhận vé</label>
+        <input id="email" type="email" maxlength="254" placeholder="ban@example.com" autocomplete="email" inputmode="email" value="${esc(profile.email)}" aria-describedby="emailErr">
+        <div class="field-err" id="emailErr" aria-live="polite"></div>
         <button class="btn" id="bookBtn" disabled>Chọn ghế để đặt vé</button>
-        <div class="msg" id="msg"></div>
-        <div class="hint">Tối đa ${MAX_SEATS} ghế mỗi lần. Vé được xác nhận ngay; email xác nhận gửi sau vài giây.</div>
+        <div class="msg" id="msg" role="alert"></div>
+        <div class="hint">Tối đa ${MAX_SEATS} ghế mỗi lần. Cả đơn được đặt cùng lúc: được hết hoặc không ghế nào. Vé xác nhận ngay; email gửi tới địa chỉ trên trong ít phút.</div>
       </aside>
     </div>`;
   $('name').addEventListener('input', updateSummary);
+  $('email').addEventListener('input', () => { $('email').removeAttribute('aria-invalid'); $('emailErr').textContent = ''; updateSummary(); });
+  $('email').addEventListener('blur', () => {
+    const v = $('email').value.trim();
+    if (v && !EMAIL_RE.test(v)) { $('email').setAttribute('aria-invalid', 'true'); $('emailErr').textContent = 'Email chưa đúng định dạng'; }
+  });
   $('bookBtn').addEventListener('click', book);
+  // Một trình nghe cho cả sơ đồ (ghế được vẽ lại khi cập nhật trực tiếp)
+  $('seats').addEventListener('click', (e) => { const b = e.target.closest('.seat'); if (b && !b.disabled) toggleSeat(b.dataset.code); });
   renderSeats();
 }
 
 function renderSeats() {
-  const rows = {};
-  for (const s of cur.seats.values()) (rows[s.seatCode[0]] ||= []).push(s);
-  $('seats').innerHTML = Object.entries(rows).map(([r, list]) => `<div class="row"><span class="lbl">${r}</span>${list.map((s, i) => {
-    const sold = s.status !== 'available', sel = cur.selected.has(s.seatCode);
-    const cls = ['seat', VIP_ROWS.includes(r) && 'vip', sold && 'sold', sel && 'sel', cur.flash?.has(s.seatCode) && 'flash'].filter(Boolean).join(' ');
-    return `${i === Math.ceil(list.length / 2) ? '<span class="gap"></span>' : ''}<button class="${cls}" data-code="${esc(s.seatCode)}" ${sold || cur.busy ? 'disabled' : ''} title="${esc(s.seatCode)} · ${sold ? 'Đã bán' : money(seatPrice(s.seatCode))}">${esc(s.seatCode.slice(1))}</button>`;
-  }).join('')}<span class="lbl">${r}</span></div>`).join('');
-  cur.flash = null;
-  $('seats').querySelectorAll('.seat').forEach((b) => b.addEventListener('click', () => toggleSeat(b.dataset.code)));
+  const sig = [...cur.seats.values()].map((s) => s.status[0]).join('') + '|' + [...cur.selected].sort().join() + '|' + cur.busy;
+  // Không có gì thay đổi -> không vẽ lại (giữ vị trí focus cho người dùng bàn phím / trình đọc màn hình)
+  if (sig !== cur.sig || cur.flash) {
+    cur.sig = sig;
+    const focused = document.activeElement?.closest?.('.seat')?.dataset.code;
+    const rows = {};
+    for (const s of cur.seats.values()) (rows[s.seatCode[0]] ||= []).push(s);
+    $('seats').innerHTML = Object.entries(rows).map(([r, list]) => `<div class="row"><span class="lbl" aria-hidden="true">${r}</span>${list.map((s, i) => {
+      const sold = s.status !== 'available', sel = cur.selected.has(s.seatCode), vip = isVip(cur.showtime, s.seatCode);
+      const cls = ['seat', vip && 'vip', sold && 'sold', sel && 'sel', cur.flash?.has(s.seatCode) && 'flash'].filter(Boolean).join(' ');
+      const label = `Ghế ${s.seatCode}${vip ? ' VIP' : ''}, ${sold ? 'đã bán' : `${sel ? 'đang chọn' : 'còn trống'}, ${money(seatPrice(cur.showtime, s.seatCode))}`}`;
+      return `${i === Math.ceil(list.length / 2) ? '<span class="gap" aria-hidden="true"></span>' : ''}<button class="${cls}" data-code="${esc(s.seatCode)}" ${sold || cur.busy ? 'disabled' : ''} ${sold ? '' : `aria-pressed="${sel}"`} aria-label="${esc(label)}" title="${esc(label)}">${sold ? '✕' : esc(s.seatCode.slice(1))}</button>`;
+    }).join('')}<span class="lbl" aria-hidden="true">${r}</span></div>`).join('');
+    cur.flash = null;
+    if (focused) $('seats').querySelector(`[data-code="${CSS.escape(focused)}"]:not(:disabled)`)?.focus();
+  }
   const free = [...cur.seats.values()].filter((s) => s.status === 'available').length;
-  $('live').innerHTML = `<span class="dot ok" style="display:inline-block;margin-right:6px"></span>Cập nhật trực tiếp · còn <b>${free}</b>/${cur.seats.size} ghế trống`;
+  $('live').innerHTML = `<span class="dot ok" style="display:inline-block;margin-right:6px" aria-hidden="true"></span>Cập nhật trực tiếp · còn <b>${free}</b>/${cur.seats.size} ghế trống`;
   updateSummary();
 }
 
 function toggleSeat(code) {
+  cur.orphanAck = null;
   if (cur.selected.has(code)) cur.selected.delete(code);
   else if (cur.selected.size >= MAX_SEATS) return toast(`Mỗi lần đặt tối đa ${MAX_SEATS} ghế`);
   else cur.selected.add(code);
+  $('msg').className = 'msg';
   renderSeats();
+}
+
+// Quy tắc của rạp: không để trống MỘT ghế lẻ kẹp giữa ghế mình chọn và ghế đã bán / mép dãy / lối đi
+function orphanSeats() {
+  const rows = {};
+  for (const s of cur.seats.values()) (rows[s.seatCode[0]] ||= []).push(s);
+  const bad = [];
+  for (const list of Object.values(rows)) {
+    const half = Math.ceil(list.length / 2);
+    for (const block of [list.slice(0, half), list.slice(half)]) {
+      const taken = block.map((s) => s.status !== 'available' || cur.selected.has(s.seatCode));
+      const mine = block.map((s) => cur.selected.has(s.seatCode));
+      block.forEach((s, i) => {
+        if (taken[i]) return;
+        const left = i === 0 || taken[i - 1], right = i === block.length - 1 || taken[i + 1];
+        if (left && right && (mine[i - 1] || mine[i + 1])) bad.push(s.seatCode);
+      });
+    }
+  }
+  return bad;
 }
 
 function updateSummary() {
   const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
+  const sum = codes.reduce((t, c) => t + seatPrice(cur.showtime, c), 0);
   $('chips').innerHTML = codes.length ? codes.map((c) => `<span class="chip">${esc(c)}</span>`).join('') : '<span class="muted">Chưa chọn</span>';
-  $('total').textContent = money(codes.reduce((t, c) => t + seatPrice(c), 0));
-  const name = $('name').value.trim();
+  $('total').textContent = money(sum);
+  const name = $('name').value.trim(), email = $('email').value.trim();
   const btn = $('bookBtn');
-  btn.disabled = cur.busy || !codes.length || !name;
-  btn.textContent = cur.busy ? 'Đang đặt vé…' : !codes.length ? 'Chọn ghế để đặt vé' : !name ? 'Nhập họ tên để đặt vé' : `Đặt ${codes.length} vé · ${money(codes.reduce((t, c) => t + seatPrice(c), 0))}`;
+  btn.disabled = cur.busy || !codes.length || !name || !EMAIL_RE.test(email);
+  btn.classList.toggle('warn', !!cur.orphanAck);
+  btn.textContent = cur.busy ? 'Đang đặt vé…'
+    : !codes.length ? 'Chọn ghế để đặt vé'
+    : !name ? 'Nhập họ tên để đặt vé'
+    : !EMAIL_RE.test(email) ? 'Nhập email để nhận vé'
+    : cur.orphanAck ? `Vẫn đặt ${codes.length} vé · ${money(sum)}`
+    : `Đặt ${codes.length} vé · ${money(sum)}`;
 }
 
 function showMsg(kind, html) {
@@ -450,21 +565,33 @@ function showMsg(kind, html) {
 }
 
 async function book() {
-  const userName = $('name').value.trim();
-  const codes = [...cur.selected];
-  if (!userName || !codes.length || cur.busy) return;
-  store.setName(userName);
+  const userName = $('name').value.trim(), email = $('email').value.trim();
+  const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
+  if (!userName || !EMAIL_RE.test(email) || !codes.length || cur.busy) return;
+
+  // Cảnh báo ghế lẻ: bấm lần nữa để vẫn đặt (có lúc không tránh được, ví dụ hàng gần kín)
+  const orphans = orphanSeats();
+  const key = codes.join(',');
+  if (orphans.length && cur.orphanAck !== key) {
+    cur.orphanAck = key;
+    showMsg('warn', `Lựa chọn này để trống ghế lẻ <b>${orphans.map(esc).join(', ')}</b> — ghế đó sẽ khó bán cho người khác. Nên chọn sát vào hoặc chọn thêm ghế đó. Bấm nút lần nữa nếu vẫn muốn đặt.`);
+    updateSummary();
+    return;
+  }
+
+  store.setProfile({ name: userName, email });
   cur.busy = true;
+  cur.orphanAck = null;
   $('msg').className = 'msg';
   renderSeats();
   const st = cur.showtime;
   // Cả đơn là MỘT giao dịch: được tất cả ghế hoặc không ghế nào.
   // requestId là khoá idempotency: gửi lại (khi mạng chập chờn / failover) nhận đúng vé cũ, không bị báo "đã bán"
-  const requestId = cur.pendingRequest?.key === codes.slice().sort().join(',') ? cur.pendingRequest.id : newRequestId();
-  cur.pendingRequest = { key: codes.slice().sort().join(','), id: requestId };
-  const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, requestId });
+  const requestId = cur.pendingRequest?.key === key ? cur.pendingRequest.id : newRequestId();
+  cur.pendingRequest = { key, id: requestId };
+  const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, email, requestId });
   let r = await api('/booking', { method: 'POST', body });
-  for (let i = 0; i < 2 && (r.status >= 500 || r.status === 0); i++) { // đang failover: đợi rồi gửi lại cùng requestId
+  for (let i = 0; i < 2 && (r.status >= 500 || r.status === 0); i++) { // hệ thống bận: đợi rồi gửi lại cùng requestId
     await new Promise((ok) => setTimeout(ok, 2500));
     r = await api('/booking', { method: 'POST', body });
   }
@@ -473,19 +600,24 @@ async function book() {
     cur.pendingRequest = null;
     cur.selected = new Set();
     const tickets = r.data.tickets?.length ? r.data.tickets : [{ bookingId: r.data.bookingId, seatCode: r.data.seatCode, createdAt: r.data.createdAt }];
-    const done = tickets.map((t) => ({ bookingId: t.bookingId, showtimeId: cur.id, seatCode: t.seatCode, movieName: st.movieName, showTime: st.showTime, room: st.room, userName, price: seatPrice(t.seatCode), createdAt: t.createdAt || new Date().toISOString(), nodeId: r.data.nodeId }));
-    store.add(done.filter((t) => !store.get().some((x) => x.bookingId === t.bookingId)));
-    showResult(done);
+    const done = tickets.map((t) => ({ bookingId: t.bookingId, showtimeId: cur.id, seatCode: t.seatCode, movieName: st.movieName, showTime: st.showTime, room: st.room, userName, email, price: t.price || seatPrice(st, t.seatCode), createdAt: t.createdAt || new Date().toISOString(), nodeId: r.data.nodeId }));
+    store.add(done);
+    showResult(done, email, r.data.totalPrice);
   } else if (r.status === 409) {
     cur.pendingRequest = null;
-    const taken = codes.filter((c) => new RegExp(`\\b${c}\\b`).test(r.data?.message || ''));
+    const taken = codes.filter((c) => new RegExp(`\\b${c}\\b`).test(serverMsg(r.data)));
     taken.forEach((c) => cur.selected.delete(c));
     showMsg('err', `${taken.length ? `Ghế <b>${taken.map(esc).join(', ')}</b> vừa có người đặt trước.` : 'Một số ghế vừa có người đặt trước.'} Chưa có vé nào được đặt — vui lòng chọn lại rồi bấm đặt vé.`);
   } else if (r.status >= 500 || r.status === 0) {
-    showMsg('err', 'Hệ thống đang chuyển sang máy chủ dự phòng. Lựa chọn của bạn vẫn được giữ — bấm đặt vé lại sau vài giây (sẽ không bị đặt trùng).');
+    showMsg('err', 'Hệ thống đang bận nên chưa đặt được. Lựa chọn của bạn vẫn được giữ trên trang — bấm đặt vé lại sau vài giây (sẽ không bị đặt trùng hay trừ hai lần).');
+  } else if (r.status === 429) {
+    showMsg('err', 'Bạn thao tác hơi nhanh, vui lòng thử lại sau vài giây.');
+  } else if (r.status === 404) {
+    cur.pendingRequest = null;
+    showMsg('err', 'Suất chiếu này không còn tồn tại.');
   } else {
     cur.pendingRequest = null;
-    showMsg('err', esc(r.data?.message || 'Không đặt được vé, vui lòng thử lại.'));
+    showMsg('err', esc(serverMsg(r.data) || 'Không đặt được vé, vui lòng kiểm tra lại thông tin.'));
   }
   clearTimeout(pollTimer);
   await loadSeats(false);
@@ -493,6 +625,7 @@ async function book() {
 
 function newRequestId() {
   if (crypto.randomUUID) return crypto.randomUUID();
+  // Trang chạy qua http://<IP> (không phải "secure context") thì không có randomUUID
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -504,60 +637,103 @@ function ticketHtml(t, statusBadge = '') {
       <div class="row2">
         <div><span>Suất</span><b>${esc(t.showTime)}</b></div>
         <div><span>Phòng</span><b>${esc(t.room)}</b></div>
-        <div><span>Giá</span><b>${money(t.price || seatPrice(t.seatCode))}</b></div>
+        <div><span>Giá</span><b>${money(t.price || seatPrice(null, t.seatCode || 'A'))}</b></div>
       </div>
       <div class="code">Mã vé: ${esc(t.bookingId)}</div>
       ${statusBadge}
     </div>
-    <div class="stub"><small>GHẾ</small><b>${esc(t.seatCode)}</b><small>${esc(NODE_LABEL[t.nodeId] || '')}</small></div>
+    <div class="stub"><small>GHẾ</small><b>${esc(t.seatCode)}</b>${DEMO ? `<small>${esc(NODE_LABEL[t.nodeId] || '')}</small>` : ''}</div>
   </div>`;
 }
 
-function showResult(done) {
-  $('modalBox').innerHTML = `
-    <h2><span style="color:var(--ok)">✓</span> Đặt vé thành công</h2>
-    <p class="muted" style="margin-top:-6px">${done.length} vé đã được ghi vào hệ thống. Email xác nhận đang được gửi tới ${esc(done[0].userName)}.</p>
+// ---------------------------------------------------------------------------------------------
+// Hộp thoại: giữ focus bên trong, Esc để đóng, trả focus về chỗ cũ khi đóng
+let lastFocus = null;
+function openModal(html) {
+  lastFocus = document.activeElement;
+  $('modalBox').innerHTML = html;
+  $('modal').classList.add('show');
+  ($('modalBox').querySelector('[data-autofocus]') || $('modalBox').querySelector('button, a'))?.focus();
+}
+function closeModal(restore = true) {
+  if (!$('modal').classList.contains('show')) return;
+  $('modal').classList.remove('show');
+  if (restore && lastFocus?.isConnected) lastFocus.focus();
+}
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (!$('modal').classList.contains('show')) return;
+  if (e.key === 'Escape') return closeModal();
+  if (e.key === 'Tab') {
+    const f = [...$('modalBox').querySelectorAll('button, a[href], input')];
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  }
+});
+
+function showResult(done, email, totalPrice) {
+  const total = totalPrice || done.reduce((t, x) => t + (x.price || 0), 0);
+  openModal(`
+    <h2 id="modalTitle"><span style="color:var(--ok)" aria-hidden="true">✓</span> Đặt vé thành công</h2>
+    <p class="muted" style="margin-top:-6px">${done.length} vé · tổng ${money(total)}. Email xác nhận sẽ được gửi tới <b>${esc(email)}</b> trong ít phút. Bạn cũng xem lại vé bất cứ lúc nào ở mục “Vé của tôi”.</p>
     <div class="tickets">${done.map((t) => ticketHtml(t)).join('')}</div>
     <div style="display:flex;gap:10px;margin-top:6px">
       <button class="btn ghost" onclick="closeModal()">Đặt thêm</button>
-      <button class="btn" onclick="closeModal();location.hash='#/ve'">Xem vé của tôi</button>
-    </div>`;
-  $('modal').classList.add('show');
+      <button class="btn" data-autofocus onclick="closeModal(false);location.hash='#/ve'">Xem vé của tôi</button>
+    </div>`);
 }
-function closeModal() { $('modal').classList.remove('show'); }
-$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
 // ---------------------------------------------------------------------------------------------
+const statusText = (s) => STATUS_LABEL[s] || s;
+const fmtTime = (iso) => { try { return new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }); } catch { return ''; } };
+
 async function ticketsPage() {
   const list = store.get();
   $('view').innerHTML = `
     <h1>Vé của tôi</h1>
-    <p class="muted" style="margin-top:0">Mỗi vé được kiểm tra lại trực tiếp với cơ sở dữ liệu của hệ thống.</p>
-    <form class="lookup" id="lookup">
-      <input id="code" placeholder="Tra cứu bằng mã vé, ví dụ 3f2a9c1e-…" autocomplete="off">
+    <p class="muted" style="margin-top:0">Vé đặt trên trình duyệt này. Mỗi vé được kiểm tra lại trực tiếp với hệ thống.</p>
+    <form class="lookup" id="lookup" role="search">
+      <label class="sr-only" for="code">Mã vé</label>
+      <input id="code" placeholder="Tra cứu bằng mã vé (trong email xác nhận)" autocomplete="off">
       <button class="btn">Tra cứu</button>
     </form>
-    <div id="found"></div>
-    ${list.length ? `<div class="tickets" id="mine">${list.map((t, i) => ticketHtml(t, `<span class="badge wait" id="b${i}">Đang kiểm tra…</span>`)).join('')}</div>`
+    <div id="found" aria-live="polite"></div>
+    ${list.length ? `<div class="tickets" id="mine">${list.map((t, i) => ticketHtml({ ...t, price: t.price }, `<span class="badge wait" id="b${i}">Đang kiểm tra…</span>`)).join('')}</div>`
       : `<div class="empty">Bạn chưa đặt vé nào trên trình duyệt này.<br><br><a class="btn" href="#/">Xem phim đang chiếu</a></div>`}`;
+  if (!Object.keys(showtimeIndex).length) loadShowtimes();
+
   $('lookup').addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = $('code').value.trim();
     if (!code) return;
+    $('found').innerHTML = '<div class="msg show warn" style="margin:0 0 18px">Đang tra cứu…</div>';
     const { status, data } = await api(`/booking/${encodeURIComponent(code)}`);
-    $('found').innerHTML = status === 200 && data?.id
-      ? `<div class="msg show ok" style="margin:0 0 18px">Tìm thấy vé <b>${esc(data.id)}</b> · khách ${esc(data.userName)} · suất ${esc(data.showtimeId)} · ${esc(data.status)} · đặt lúc ${new Date(data.createdAt).toLocaleString('vi-VN')}</div>`
-      : `<div class="msg show err" style="margin:0 0 18px">${status === 404 ? 'Không có vé nào với mã này.' : 'Hệ thống đang bận, thử lại sau.'}</div>`;
+    if (status === 200 && data?.id) {
+      const st = showtimeIndex[data.showtimeId] || {};
+      const t = { bookingId: data.id, movieName: data.movieName || st.movieName || 'Vé xem phim', userName: data.userName, showTime: st.showTime || '—', room: st.room || '—', seatCode: data.seatCode || '—', price: data.price, nodeId: data.nodeId };
+      $('found').innerHTML = `<div style="margin-bottom:22px"><div class="tickets">${ticketHtml(t, `<span class="badge ok">✓ ${esc(statusText(data.status))} · đặt lúc ${esc(fmtTime(data.createdAt))}</span>`)}</div></div>`;
+    } else {
+      $('found').innerHTML = `<div class="msg show err" style="margin:0 0 18px">${status === 404 || status === 400 ? 'Không có vé nào với mã này. Kiểm tra lại mã trong email xác nhận.' : 'Hệ thống đang bận, vui lòng thử lại sau.'}</div>`;
+    }
   });
-  for (let i = 0; i < list.length; i++) {
-    const { status, data } = await api(`/booking/${encodeURIComponent(list[i].bookingId)}`);
-    const b = $(`b${i}`);
-    if (!b) return;
-    if (status === 200 && data?.status) { b.className = 'badge ok'; b.textContent = `✓ ${data.status === 'CONFIRMED' ? 'Đã xác nhận' : data.status} · kiểm tra bởi ${NODE_LABEL[data.nodeId] || data.nodeId}`; }
-    else if (status === 404) { b.className = 'badge bad'; b.textContent = 'Không còn trong hệ thống'; }
-    else { b.className = 'badge wait'; b.textContent = 'Chưa kiểm tra được (hệ thống bận)'; }
-  }
+
+  // Kiểm tra song song (tối đa 6 yêu cầu một lúc) thay vì lần lượt từng vé
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      const { status, data } = await api(`/booking/${encodeURIComponent(list[i].bookingId)}`);
+      const b = $(`b${i}`);
+      if (!b) return;
+      if (status === 200 && data?.status) {
+        b.className = 'badge ok';
+        b.textContent = `✓ ${statusText(data.status)}${DEMO ? ` · kiểm tra bởi ${NODE_LABEL[data.nodeId] || data.nodeId}` : ''}`;
+      } else if (status === 404) { b.className = 'badge bad'; b.textContent = 'Không còn trong hệ thống'; }
+      else { b.className = 'badge wait'; b.textContent = 'Chưa kiểm tra được (hệ thống bận)'; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
 }
 
 route();

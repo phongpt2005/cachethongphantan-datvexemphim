@@ -13,7 +13,7 @@ interface InventoryGrpcService {
 }
 
 interface BookingGrpcService {
-  createBooking(data: { showtimeId: string; seatIds: string[]; userName: string; requestId?: string }): Observable<any>;
+  createBooking(data: { showtimeId: string; seatIds: string[]; userName: string; requestId?: string; email?: string }): Observable<any>;
   getBooking(data: { bookingId: string }): Observable<any>;
   resetData(data: any): Observable<any>;
 }
@@ -122,12 +122,12 @@ export class GatewayService implements OnModuleInit {
     );
   }
 
-  async bookTicket(showtimeId: string, seatIds: string[], userName: string, requestId?: string) {
+  async bookTicket(showtimeId: string, seatIds: string[], userName: string, requestId?: string, email?: string) {
     console.log(`[API-GATEWAY] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Forwarding booking user=${userName} seats=${seatIds.join(',')} requestId=${requestId || '-'} -> booking-lb (gRPC)`);
     return this.bookingCircuit.execute(async () => {
       try {
         const result = await call(
-          this.bookingGrpc.createBooking({ showtimeId, seatIds, userName, requestId: requestId || '' }),
+          this.bookingGrpc.createBooking({ showtimeId, seatIds, userName, requestId: requestId || '', email: email || '' }),
         );
         return { ...result, gatewayHost: this.hostname, nodeId: this.nodeId };
       } catch (err) {

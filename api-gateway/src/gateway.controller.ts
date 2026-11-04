@@ -51,7 +51,7 @@ export class GatewayController {
     const seatIds = body.seatIds?.length ? body.seatIds : [body.seatId];
     // Khoá idempotency: client tự sinh (body/header) > X-Request-Id do Frontend LB gắn (giữ nguyên khi LB thử lại máy khác)
     const requestId = [body.requestId, idempotencyKey, lbRequestId].find((k) => typeof k === 'string' && REQUEST_ID_RE.test(k));
-    return this.gatewayService.bookTicket(body.showtimeId, seatIds, body.userName, requestId);
+    return this.gatewayService.bookTicket(body.showtimeId, seatIds, body.userName, requestId, body.email);
   }
 
   @Get('booking/:bookingId')
