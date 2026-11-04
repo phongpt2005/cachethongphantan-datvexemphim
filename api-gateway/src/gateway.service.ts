@@ -15,6 +15,10 @@ interface InventoryGrpcService {
 interface BookingGrpcService {
   createBooking(data: { showtimeId: string; seatIds: string[]; userName: string; requestId?: string; email?: string }): Observable<any>;
   getBooking(data: { bookingId: string }): Observable<any>;
+  createHold(data: { showtimeId: string; seatIds: string[]; userName: string; email: string; requestId?: string }): Observable<any>;
+  confirmHold(data: { holdId: string; paymentMethod: string }): Observable<any>;
+  releaseHold(data: { holdId: string }): Observable<any>;
+  lookupTickets(data: { email: string; code: string }): Observable<any>;
   resetData(data: any): Observable<any>;
 }
 
@@ -53,6 +57,10 @@ export class GatewayService implements OnModuleInit {
 
     if (code === 6 || code === 10) {
       return new HttpException({ statusCode: HttpStatus.CONFLICT, error: 'Conflict', message, timestamp }, HttpStatus.CONFLICT);
+    }
+    // FAILED_PRECONDITION: hết thời gian giữ ghế / đơn đã huỷ -> 410 Gone
+    if (code === 9) {
+      return new HttpException({ statusCode: HttpStatus.GONE, error: 'Gone', message, timestamp }, HttpStatus.GONE);
     }
     if (code === 5) {
       return new HttpException({ statusCode: HttpStatus.NOT_FOUND, error: 'Not Found', message, timestamp }, HttpStatus.NOT_FOUND);
@@ -141,6 +149,43 @@ export class GatewayService implements OnModuleInit {
         message: `Hệ thống đặt vé đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`,
         timestamp: new Date().toISOString(),
       }, HttpStatus.SERVICE_UNAVAILABLE);
+    });
+  }
+
+  // Giữ chỗ / thanh toán / huỷ: đi qua circuit breaker của booking như đặt vé
+  private bookingCall(fn: () => Promise<any>) {
+    return this.bookingCircuit.execute(async () => {
+      try {
+        return { ...(await fn()), gatewayHost: this.hostname, nodeId: this.nodeId };
+      } catch (err) {
+        throw this.mapGrpcError(err);
+      }
+    }, () => {
+      throw new HttpException({
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        error: 'Circuit Breaker Open',
+        message: `Hệ thống đặt vé đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`,
+        timestamp: new Date().toISOString(),
+      }, HttpStatus.SERVICE_UNAVAILABLE);
+    });
+  }
+
+  createHold(showtimeId: string, seatIds: string[], userName: string, email: string, requestId?: string) {
+    return this.bookingCall(() => call(this.bookingGrpc.createHold({ showtimeId, seatIds, userName, email, requestId: requestId || '' })));
+  }
+
+  confirmHold(holdId: string, paymentMethod: string) {
+    return this.bookingCall(() => call(this.bookingGrpc.confirmHold({ holdId, paymentMethod })));
+  }
+
+  releaseHold(holdId: string) {
+    return this.bookingCall(() => call(this.bookingGrpc.releaseHold({ holdId })));
+  }
+
+  lookupTickets(email: string, code: string) {
+    return this.bookingCall(async () => {
+      const res = await call(this.bookingGrpc.lookupTickets({ email, code }));
+      return { tickets: res?.tickets || [] };
     });
   }
 

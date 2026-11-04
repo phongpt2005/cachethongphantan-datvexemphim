@@ -14,6 +14,10 @@ export class Showtime {
   @Column({ name: 'show_time', type: 'varchar', length: 100 })
   showTime: string;
 
+  // Thời điểm bắt đầu thật (null với suất demo '1' và các suất mẫu cũ)
+  @Column({ name: 'starts_at', type: 'timestamptz', nullable: true })
+  startsAt: Date | null;
+
   // Giá vé do server quyết định (client chỉ hiển thị): ghế thường / ghế VIP, đơn vị đồng
   @Column({ name: 'price_normal', type: 'int', default: 85000 })
   priceNormal: number;

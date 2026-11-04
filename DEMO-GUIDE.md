@@ -123,11 +123,11 @@ Khi script hiện **👉 TRÊN MÁY 1/2**, người ở máy đó gõ đúng l�
 
 ### Mở màn: website đặt vé thật (2 phút)
 
-`http://<IP Node 3>:8090/` là **PTIT Cinema**, một website đặt vé dùng được thật: 4 phim, 8 suất chiếu, sơ đồ ghế 60 chỗ, đặt nhiều ghế, trang "Vé của tôi" và tra cứu mã vé. Ghi vào cùng hệ thống phân tán mà các kịch bản bên dưới sẽ "phá".
+`http://<IP Node 3>:8090/` là **PTIT Cinema**, một website đặt vé dùng được thật: 4 phim × 8 suất/ngày mở bán 3 ngày tới (suất đã bắt đầu tự ẩn và không bán), sơ đồ ghế 60 chỗ cập nhật trực tiếp (SSE), đặt nhiều ghế, giữ ghế 5 phút + thanh toán mô phỏng, vé có mã QR, trang "Vé của tôi" lấy lại được trên máy khác bằng email + mã vé. Ghi vào cùng hệ thống phân tán mà các kịch bản bên dưới sẽ "phá".
 
 1. Mời hội đồng **dùng điện thoại vào cùng hotspot** và mở địa chỉ trên (hoặc chiếu từ Node 3). Máy chiếu mở `http://<IP Node 3>:8090/?demo=1` để bật **chế độ demo** (hiện máy chủ phục vụ và thông báo kỹ thuật; khách thật không thấy các thông tin này, `?demo=0` để tắt).
 2. Đặt một vé (cần họ tên + email). Ở chế độ demo, chỉ vào góc trên: **"Phục vụ bởi Máy 1/Máy 2"** đổi theo từng lần tải → LB chia tải, người dùng không biết có 2 máy.
-3. Hai người cùng mở một suất và chọn cùng ghế: người bấm sau nhận "ghế vừa có người đặt trước". Sơ đồ ghế của mọi người tự cập nhật sau ≤ 3 s.
+3. Hai người cùng mở một suất và chọn cùng ghế: người bấm sau nhận "ghế vừa có người đặt hoặc đang được giữ". Người bấm trước được **giữ ghế 5 phút** để thanh toán (mô phỏng, có đồng hồ đếm ngược); người khác thấy ghế đó hiện ⏳. Huỷ hoặc hết giờ thì ghế tự trả lại. Sơ đồ ghế của mọi người tự cập nhật sau ≤ 3 s.
 4. Trong kịch bản **05/10**, để website mở: xem phim và sơ đồ ghế **vẫn chạy** (đọc từ Standby), đặt vé báo "đang chuyển sang máy chủ dự phòng" ~20 s rồi đặt lại được, góc trên chuyển sang **Máy 2**.
 
 Câu chốt: *"Đây là người dùng thật. Mọi sự cố tiếp theo, họ chỉ thấy vài giây chờ."*

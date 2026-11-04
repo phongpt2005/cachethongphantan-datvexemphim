@@ -29,6 +29,23 @@ export class Booking {
   @Column({ type: 'int', nullable: true })
   price: number | null;
 
+  // Thanh toán (mô phỏng): phương thức + mã giao dịch
+  @Column({ name: 'payment_method', type: 'varchar', length: 30, nullable: true })
+  paymentMethod: string | null;
+
+  @Column({ name: 'payment_ref', type: 'varchar', length: 64, nullable: true })
+  paymentRef: string | null;
+
+  // Thông tin suất chiếu chép sang vé (vé tự đủ thông tin để hiển thị / gửi email, không phải hỏi lại inventory)
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  room: string | null;
+
+  @Column({ name: 'show_time', type: 'varchar', length: 20, nullable: true })
+  showTime: string | null;
+
+  @Column({ name: 'starts_at', type: 'timestamptz', nullable: true })
+  startsAt: Date | null;
+
   @Column({ name: 'user_name', type: 'varchar', length: 100 })
   userName: string;
 

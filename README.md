@@ -146,7 +146,7 @@ node demo/run.mjs all --auto # chạy toàn bộ để tập dượt
 | 09 | Dịch vụ kho ghế chết — circuit breaker ngắt mạch (bổ sung) | Fault tolerance |
 | 10 | Tắt Wi-Fi máy 1 — máy 1 tự chặn ghi, máy 2 lên thay, nối lại tự về Standby | Partition + self-fencing |
 
-**Website đặt vé PTIT Cinema** `http://<IP Node 3>:8090/`: danh sách phim, suất chiếu, sơ đồ ghế cập nhật trực tiếp, đặt nhiều ghế, vé của tôi; hiển thị máy nào đang phục vụ.
+**Website đặt vé PTIT Cinema** `http://<IP Node 3>:8090/`: lịch chiếu mở bán 3 ngày tới (không bán suất đã bắt đầu), sơ đồ ghế cập nhật trực tiếp qua SSE, đặt nhiều ghế, giữ ghế 5 phút + thanh toán mô phỏng, vé có mã QR, "Vé của tôi" lấy lại được trên máy khác bằng email + mã vé. Thêm `?demo=1` để hiện máy chủ đang phục vụ.
 
 **Demo Console** `http://<IP Node 3>:8090/console.html`: sơ đồ ghế + 10 khách tranh A20; tab *Trạng thái cụm* hiển thị trực tiếp Primary/Standby/Witness.
 
@@ -166,7 +166,13 @@ Kịch bản thuyết trình từng bước (phân vai, câu chốt, số liệu
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Kiểm tra trạng thái gateway (kèm `nodeId`) | 200 OK |
 | `GET` | `/movies/:showtimeId` | Xem thông tin suất chiếu và danh sách 20 ghế | 200 OK |
-| `POST` | `/booking` | Đặt vé (Body: `{ showtimeId, seatId \| seatIds[≤6], userName, requestId? }`). Nhiều ghế = một giao dịch (được hết hoặc không ghế nào); gửi lại cùng `requestId` (hoặc header `Idempotency-Key`) nhận lại đúng vé cũ | 201 Created / 409 Conflict |
+| `POST` | `/booking` | Đặt vé thẳng, không qua thanh toán — dùng cho kịch bản demo (Body: `{ showtimeId, seatId \| seatIds[≤6], userName, requestId? }`). Nhiều ghế = một giao dịch (được hết hoặc không ghế nào); gửi lại cùng `requestId` (hoặc header `Idempotency-Key`) nhận lại đúng vé cũ | 201 Created / 409 Conflict |
+| `POST` | `/holds` | **Website:** giữ chỗ 1..6 ghế trong 5 phút để thanh toán (Body: `{ showtimeId, seatIds, userName, email, requestId? }`). Trả `holdId`, giá từng ghế, `holdRemainingSeconds` | 201 Created / 409 Conflict |
+| `POST` | `/holds/:holdId/confirm` | Thanh toán **mô phỏng** (`{ paymentMethod: ewallet \| card \| bank }`) rồi chốt vé. Gọi lại an toàn, không tạo vé hai lần | 201 Created / 410 Gone (hết hạn giữ chỗ) |
+| `DELETE` | `/holds/:holdId` | Huỷ giữ chỗ, trả ghế ngay (ghế cũng tự trả khi hết hạn) | 200 OK / 410 Gone (đã thanh toán) |
+| `GET` | `/showtimes` | Lịch chiếu các suất chưa bắt đầu (kèm `startsAt`, giá, số ghế trống) | 200 OK |
+| `GET` | `/showtimes/:id/events` | Server-Sent Events: báo `seats` mỗi khi sơ đồ ghế của suất đổi (Redis pub/sub) | 200 (stream) / 503 khi không có Redis |
+| `POST` | `/tickets/lookup` | "Vé của tôi" trên mọi thiết bị: `{ email, code }` (một mã vé của email đó) → mọi vé của email | 200 OK / 404 |
 | `GET` | `/booking/:id` | Tra cứu chi tiết vé theo ID | 200 OK / 404 Not Found |
 | `POST` | `/dev/reset` | Đưa trạng thái ghế A20 về trống để demo lại | 200 OK |
 | `GET` | `/health/deep` | Trạng thái circuit breaker của gateway | 200 OK |

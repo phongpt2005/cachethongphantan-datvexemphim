@@ -190,6 +190,8 @@ services:
       CIRCUIT_FAILURE_THRESHOLD: 5
       CIRCUIT_RESET_MS: 15000
       RABBITMQ_MGMT_URL: http://guest:guest@rabbitmq:15672
+      # Nghe sự kiện "ghế đã đổi" (Redis pub/sub) để đẩy SSE tới trình duyệt
+      REDIS_HOST: redis
       # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị
       ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin}
       INVENTORY_GRPC_URL: inventory-service:50052

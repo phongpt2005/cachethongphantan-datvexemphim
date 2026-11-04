@@ -9,6 +9,21 @@ import { Showtime, seatPrice } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
 
 const MAX_SEATS_PER_BOOKING = Number(process.env.MAX_SEATS_PER_BOOKING || 6);
+// Giữ chỗ tối đa 15 phút; tiến trình dọn ghế hết hạn chạy mỗi 5 giây
+const MAX_HOLD_SECONDS = 900;
+const HOLD_SWEEP_MS = Number(process.env.HOLD_SWEEP_MS || 5000);
+// Số ngày mở bán trước (hôm nay + các ngày kế tiếp)
+const CATALOG_DAYS = Number(process.env.CATALOG_DAYS || 3);
+
+// Ngày (yyyy-mm-dd) theo giờ Việt Nam (UTC+7, không có giờ mùa hè), cách hôm nay offsetDays ngày
+function vnDate(offsetDays: number): string {
+  return new Date(Date.now() + 7 * 3600_000 + offsetDays * 86_400_000).toISOString().slice(0, 10);
+}
+
+// Suất chiếu gửi qua gRPC: thời điểm bắt đầu dạng ISO ('' với suất demo không có ngày)
+function showtimeDto(st: Showtime) {
+  return { ...st, startsAt: st.startsAt ? new Date(st.startsAt).toISOString() : '' };
+}
 
 @Injectable()
 export class InventoryService implements OnModuleInit {
@@ -102,6 +117,10 @@ export class InventoryService implements OnModuleInit {
         });
     }, 1000).unref();
 
+    setInterval(() => this.sweepExpiredHolds(), HOLD_SWEEP_MS).unref();
+    // Mở bán lịch chiếu cho ngày mới (qua nửa đêm) mà không cần khởi động lại
+    setInterval(() => this.seedCatalog(), 3600_000).unref();
+
     console.log(`[INVENTORY] [${this.nodeId}] Current LOCK_STRATEGY = ${this.getLockStrategy().toUpperCase()}`);
     console.log(`[INVENTORY] [${this.nodeId}] Redis connected: Write->${masterRedisHost}:${masterRedisPort}, Read->${localRedisHost}:${localRedisPort}`);
     await this.seedData();
@@ -144,10 +163,12 @@ export class InventoryService implements OnModuleInit {
     await this.seedCatalog();
   }
 
-  // Suất chiếu cho trang web đặt vé (suất '1' ở trên dành riêng cho kịch bản demo).
+  // Lịch chiếu cho trang web đặt vé (suất '1' ở trên dành riêng cho kịch bản demo).
+  // Mỗi mẫu suất chiếu được mở bán cho CATALOG_DAYS ngày tới (theo giờ Việt Nam); id suất dạng "<mẫu>-<yyyymmdd>".
   // Mỗi suất 6 hàng × 10 ghế, id ghế dạng "<suất>-<mã ghế>"; khoảng 1/4 ghế đã bán sẵn tại quầy.
+  // Chạy lúc khởi động và mỗi giờ để luôn có lịch cho các ngày kế tiếp. Hai máy cùng chạy cũng không sao (ON CONFLICT DO NOTHING).
   private async seedCatalog() {
-    const catalog = [
+    const templates = [
       { id: '101', movieName: 'Mắt Bão', room: 'Phòng 1', showTime: '18:00' },
       { id: '102', movieName: 'Mắt Bão', room: 'Phòng 1', showTime: '21:15' },
       { id: '103', movieName: 'Chuyến Tàu Cuối', room: 'Phòng 2', showTime: '17:30' },
@@ -157,44 +178,55 @@ export class InventoryService implements OnModuleInit {
       { id: '107', movieName: 'Mùa Hè Ở Hội An', room: 'Phòng 4', showTime: '16:45' },
       { id: '108', movieName: 'Mùa Hè Ở Hội An', room: 'Phòng 4', showTime: '19:30' },
     ];
-    for (const st of catalog) {
-      try {
-        if (await this.showtimeRepo.findOne({ where: { id: st.id } })) continue;
-        await this.showtimeRepo.save(this.showtimeRepo.create(st));
-        const seats: Seat[] = [];
-        for (const row of 'ABCDEF') {
-          for (let n = 1; n <= 10; n++) {
-            const sold = (Number(st.id) * 7 + row.charCodeAt(0) * 3 + n * 5) % 4 === 0;
-            seats.push(this.seatRepo.create({ id: `${st.id}-${row}${n}`, showtimeId: st.id, seatCode: `${row}${n}`, status: sold ? 'booked' : 'available', version: 1 }));
+    let created = 0;
+    for (let day = 0; day < CATALOG_DAYS; day++) {
+      const date = vnDate(day); // yyyy-mm-dd theo giờ Việt Nam
+      for (const t of templates) {
+        const id = `${t.id}-${date.replace(/-/g, '')}`;
+        try {
+          if (await this.showtimeRepo.findOne({ where: { id } })) continue;
+          const startsAt = new Date(`${date}T${t.showTime}:00+07:00`);
+          await this.showtimeRepo.createQueryBuilder().insert().into(Showtime)
+            .values({ id, movieName: t.movieName, room: t.room, showTime: t.showTime, startsAt })
+            .orIgnore().execute();
+          const seats: Partial<Seat>[] = [];
+          const salt = [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 9973, 7);
+          for (const row of 'ABCDEF') {
+            for (let n = 1; n <= 10; n++) {
+              const sold = (salt + row.charCodeAt(0) * 3 + n * 5) % 4 === 0;
+              seats.push({ id: `${id}-${row}${n}`, showtimeId: id, seatCode: `${row}${n}`, status: sold ? 'booked' : 'available', version: 1 });
+            }
           }
+          await this.seatRepo.createQueryBuilder().insert().into(Seat).values(seats).orIgnore().execute();
+          created++;
+        } catch (err) {
+          // Máy kia có thể seed cùng lúc, hoặc máy này đang là Standby (không ghi được) -> bỏ qua, lần sau thử lại
+          console.error(`Seed catalog ${id}: ${err.message}`);
         }
-        await this.seatRepo.save(seats);
-        console.log(`[INVENTORY] Seed suất ${st.id}: ${st.movieName} ${st.showTime} (${seats.length} ghế)`);
-      } catch (err) {
-        // Gateway máy kia có thể seed cùng lúc -> trùng khoá chính, bỏ qua
-        console.error(`Seed catalog ${st.id}: ${err.message}`);
       }
     }
+    if (created) console.log(`[INVENTORY] Mở bán ${created} suất chiếu mới cho ${CATALOG_DAYS} ngày tới`);
   }
 
   async listShowtimes() {
+    // Chỉ các suất CHƯA bắt đầu (bỏ suất đã chiếu và các suất mẫu cũ không có ngày)
     const rows = await this.replicaDataSource.query(`
-      SELECT s.id, s.movie_name AS "movieName", s.room, s.show_time AS "showTime",
+      SELECT s.id, s.movie_name AS "movieName", s.room, s.show_time AS "showTime", s.starts_at AS "startsAt",
              s.price_normal AS "priceNormal", s.price_vip AS "priceVip", s.vip_rows AS "vipRows",
              count(se.id)::int AS "totalSeats",
-             count(se.id) FILTER (WHERE se.status = 'available')::int AS "availableSeats"
+             count(se.id) FILTER (WHERE se.status = 'available' OR (se.status = 'held' AND se.held_until < now()))::int AS "availableSeats"
       FROM showtimes s LEFT JOIN seats se ON se.showtime_id = s.id
-      WHERE s.id <> '1'
-      GROUP BY s.id, s.price_normal, s.price_vip, s.vip_rows ORDER BY s.movie_name, s.show_time`);
+      WHERE s.id <> '1' AND s.starts_at > now()
+      GROUP BY s.id, s.price_normal, s.price_vip, s.vip_rows, s.starts_at ORDER BY s.starts_at, s.movie_name`);
     this.stats.replicaReads++;
-    return { showtimes: rows };
+    return { showtimes: rows.map((r: any) => ({ ...r, startsAt: new Date(r.startsAt).toISOString() })) };
   }
 
   async resetData() {
     for (let i = 1; i <= 20; i++) {
       await this.seatRepo.update(
         { id: `${i}` },
-        { status: i === 20 ? 'available' : 'booked', version: 1, bookingRef: null },
+        { status: i === 20 ? 'available' : 'booked', version: 1, bookingRef: null, heldUntil: null },
       );
     }
     if (this.redisWrite) {
@@ -210,7 +242,7 @@ export class InventoryService implements OnModuleInit {
     if (!showtime) {
       throw new RpcException({ code: status.NOT_FOUND, message: `Showtime ${showtimeId} not found` });
     }
-    return showtime;
+    return showtimeDto(showtime);
   }
 
   async listSeats(showtimeId: string) {
@@ -259,8 +291,10 @@ export class InventoryService implements OnModuleInit {
    * Giữ một hoặc nhiều ghế của CÙNG một suất chiếu trong MỘT giao dịch: được tất cả hoặc không ghế nào.
    *  - Ghế phải thuộc đúng showtimeId (chặn đặt ghế của suất khác).
    *  - bookingRef là khoá idempotency: các ghế đã được giữ bởi chính bookingRef này -> trả lại kết quả cũ.
+   *  - holdSeconds > 0: chỉ GIỮ CHỖ (status 'held') tới held_until để khách thanh toán; hết hạn thì ghế tự trống lại.
+   *    Mốc thời gian lấy theo đồng hồ của CSDL Primary (không tin đồng hồ từng máy — xem kịch bản 07).
    */
-  async reserveSeats(showtimeId: string, seatIds: string[], userName: string, bookingRef?: string) {
+  async reserveSeats(showtimeId: string, seatIds: string[], userName: string, bookingRef?: string, holdSeconds = 0) {
     const ids = [...new Set((seatIds || []).map((s) => String(s || '').trim()).filter(Boolean))];
     if (!ids.length) {
       throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'Chưa chọn ghế nào' });
@@ -268,39 +302,63 @@ export class InventoryService implements OnModuleInit {
     if (ids.length > MAX_SEATS_PER_BOOKING) {
       throw new RpcException({ code: status.INVALID_ARGUMENT, message: `Mỗi lần đặt tối đa ${MAX_SEATS_PER_BOOKING} ghế` });
     }
+    const hold = Math.max(0, Math.min(Number(holdSeconds) || 0, MAX_HOLD_SECONDS));
     const ref = bookingRef ? String(bookingRef).slice(0, 64) : null;
+    if (hold && !ref) {
+      throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'Giữ chỗ cần bookingRef' });
+    }
     const strategy = this.getLockStrategy();
-    console.log(`[INVENTORY-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Reserve request user=${userName} showtime=${showtimeId} seats=${ids.join(',')} ref=${ref || '-'} lock=${strategy}`);
+    console.log(`[INVENTORY-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] ${hold ? `Hold ${hold}s` : 'Reserve'} request user=${userName} showtime=${showtimeId} seats=${ids.join(',')} ref=${ref || '-'} lock=${strategy}`);
     const showtime = await this.showtimeRepo.findOne({ where: { id: showtimeId } });
     if (!showtime) {
       throw new RpcException({ code: status.NOT_FOUND, message: `Showtime ${showtimeId} not found` });
     }
 
+    // Không bán vé cho suất đã bắt đầu (so theo đồng hồ CSDL)
+    if (showtime.startsAt) {
+      const [{ started }] = await this.masterDataSource.query('SELECT $1::timestamptz <= now() AS started', [showtime.startsAt]);
+      if (started) {
+        throw new RpcException({ code: status.FAILED_PRECONDITION, message: 'Suất chiếu đã bắt đầu, không thể đặt vé' });
+      }
+    }
+
     const seats = strategy === 'pessimistic'
-      ? await this.reserveSeatsPessimistic(showtime, ids, ref)
-      : await this.reserveSeatsOptimistic(showtime, ids, ref);
+      ? await this.reserveSeatsPessimistic(showtime, ids, ref, hold)
+      : await this.reserveSeatsOptimistic(showtime, ids, ref, hold);
 
     if (!seats.replayed) {
       this.stats.primaryWrites++;
       // Xoá cache trên Redis Master -> tự đồng bộ sang Redis Replica của cả 2 node
       await this.invalidateSeats(showtime.id);
     }
+    const heldUntil = seats.list[0]?.heldUntil ? new Date(seats.list[0].heldUntil) : null;
     return {
       success: true,
       message: seats.replayed
         ? `Yêu cầu ${ref} đã được xử lý trước đó — trả lại kết quả cũ`
-        : `Reserved ${seats.list.length} seat(s) via ${strategy === 'pessimistic' ? 'Pessimistic' : 'Optimistic'} Lock`,
+        : `${hold ? 'Held' : 'Reserved'} ${seats.list.length} seat(s) via ${strategy === 'pessimistic' ? 'Pessimistic' : 'Optimistic'} Lock`,
       showtimeId: showtime.id,
       movieName: showtime.movieName,
+      room: showtime.room,
+      showTime: showtime.showTime,
+      startsAt: showtimeDto(showtime).startsAt,
       seats: seats.list.map((s) => ({ seatId: s.id, seatCode: s.seatCode, price: seatPrice(showtime, s.seatCode) })),
       replayed: seats.replayed,
       processedByHost: this.hostname,
       timestamp: new Date().toISOString(),
+      heldUntil: heldUntil ? heldUntil.toISOString() : '',
+      // Số giây còn lại tính theo đồng hồ CSDL: client đếm ngược từ lúc nhận, không phụ thuộc giờ máy khách
+      holdRemainingSeconds: heldUntil && seats.dbNow ? Math.max(0, Math.round((heldUntil.getTime() - seats.dbNow.getTime()) / 1000)) : 0,
     };
   }
 
+  // Ghế còn trống: 'available', hoặc đang giữ nhưng đã quá hạn (tiến trình dọn chưa kịp trả về)
+  private isFree(s: Seat, now: Date): boolean {
+    return s.status === 'available' || (s.status === 'held' && !!s.heldUntil && new Date(s.heldUntil) <= now);
+  }
+
   // Kiểm tra chung cho cả 2 chiến lược. Trả true nếu đây là yêu cầu lặp lại của cùng bookingRef.
-  private checkSeats(showtime: Showtime, ids: string[], seats: Seat[], ref: string | null): boolean {
+  private checkSeats(showtime: Showtime, ids: string[], seats: Seat[], ref: string | null, now: Date, hold: number): boolean {
     if (seats.length !== ids.length) {
       const found = new Set(seats.map((s) => s.id));
       const missing = ids.filter((id) => !found.has(id));
@@ -309,8 +367,9 @@ export class InventoryService implements OnModuleInit {
         message: `Ghế ${missing.join(', ')} không thuộc suất chiếu ${showtime.id}`,
       });
     }
-    if (ref && seats.every((s) => s.status !== 'available' && s.bookingRef === ref)) return true;
-    const taken = seats.filter((s) => s.status !== 'available');
+    const wanted = hold ? 'held' : 'booked';
+    if (ref && seats.every((s) => s.bookingRef === ref && s.status === wanted && (wanted === 'booked' || !this.isFree(s, now)))) return true;
+    const taken = seats.filter((s) => !this.isFree(s, now));
     if (taken.length) {
       throw new RpcException({
         code: status.ALREADY_EXISTS,
@@ -322,30 +381,33 @@ export class InventoryService implements OnModuleInit {
 
   // ✅ THUẬT TOÁN PESSIMISTIC LOCKING (SELECT ... FOR UPDATE), mở rộng cho nhiều ghế:
   // khoá các ghế theo thứ tự id cố định để hai đơn giành chéo ghế không bị deadlock
-  private async reserveSeatsPessimistic(showtime: Showtime, ids: string[], ref: string | null) {
+  private async reserveSeatsPessimistic(showtime: Showtime, ids: string[], ref: string | null, hold: number) {
     const queryRunner = this.masterDataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
+      const [{ now }] = await queryRunner.query('SELECT now() AS now');
       const seats = await queryRunner.manager.find(Seat, {
         where: { id: In(ids), showtimeId: showtime.id },
         order: { id: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       });
 
-      if (this.checkSeats(showtime, ids, seats, ref)) {
+      if (this.checkSeats(showtime, ids, seats, ref, new Date(now), hold)) {
         await queryRunner.commitTransaction();
-        return { list: seats, replayed: true };
+        return { list: seats, replayed: true, dbNow: new Date(now) };
       }
 
+      const heldUntil = hold ? new Date(new Date(now).getTime() + hold * 1000) : null;
       for (const seat of seats) {
-        seat.status = 'booked';
+        seat.status = hold ? 'held' : 'booked';
         seat.bookingRef = ref;
+        seat.heldUntil = heldUntil;
       }
       await queryRunner.manager.save(seats);
       await queryRunner.commitTransaction();
-      return { list: seats, replayed: false };
+      return { list: seats, replayed: false, dbNow: new Date(now) };
     } catch (err) {
       await queryRunner.rollbackTransaction();
       throw err;
@@ -356,21 +418,23 @@ export class InventoryService implements OnModuleInit {
 
   // ✅ THUẬT TOÁN OPTIMISTIC LOCKING (VERSION COLUMN ATOMIC CHECK), mở rộng cho nhiều ghế:
   // đọc không khoá, rồi cập nhật có điều kiện version trong MỘT giao dịch; một ghế xung đột -> huỷ cả đơn
-  private async reserveSeatsOptimistic(showtime: Showtime, ids: string[], ref: string | null) {
+  private async reserveSeatsOptimistic(showtime: Showtime, ids: string[], ref: string | null, hold: number) {
+    const [{ now }] = await this.masterDataSource.query('SELECT now() AS now');
     const seats = await this.seatRepo.find({ where: { id: In(ids), showtimeId: showtime.id }, order: { id: 'ASC' } });
-    if (this.checkSeats(showtime, ids, seats, ref)) return { list: seats, replayed: true };
+    if (this.checkSeats(showtime, ids, seats, ref, new Date(now), hold)) return { list: seats, replayed: true, dbNow: new Date(now) };
 
+    const heldUntil = hold ? new Date(new Date(now).getTime() + hold * 1000) : null;
     await this.masterDataSource.transaction(async (manager) => {
       for (const seat of seats) {
         const updateResult = await manager
           .createQueryBuilder()
           .update(Seat)
-          .set({ status: 'booked', bookingRef: ref, version: () => 'version + 1' })
-          .where('id = :id AND showtime_id = :showtimeId AND version = :version AND status = :status', {
+          .set({ status: hold ? 'held' : 'booked', bookingRef: ref, heldUntil, version: () => 'version + 1' })
+          // version khớp = không ai sửa ghế kể từ lúc đọc (kể cả ghế 'held' đã quá hạn)
+          .where('id = :id AND showtime_id = :showtimeId AND version = :version', {
             id: seat.id,
             showtimeId: showtime.id,
             version: seat.version,
-            status: 'available',
           })
           .execute();
 
@@ -380,13 +444,61 @@ export class InventoryService implements OnModuleInit {
             message: `Optimistic Lock Conflict: Seat ${seat.seatCode} was updated by a concurrent transaction (version conflict)`,
           });
         }
+        seat.status = hold ? 'held' : 'booked';
+        seat.heldUntil = heldUntil;
       }
     });
-    return { list: seats, replayed: false };
+    return { list: seats, replayed: false, dbNow: new Date(now) };
   }
 
-  // Bước bù trừ (Saga): chỉ nhả những ghế đang được giữ bởi đúng bookingRef này
-  async releaseSeats(showtimeId: string, seatIds: string[], bookingRef: string) {
+  /**
+   * Chốt đơn giữ chỗ sau khi thanh toán: held -> booked, chỉ khi ghế còn được giữ bởi đúng bookingRef và CHƯA hết hạn.
+   * Gọi lại nhiều lần vẫn an toàn (ghế đã booked bởi bookingRef này -> coi như thành công).
+   */
+  async confirmSeats(showtimeId: string, seatIds: string[], bookingRef: string) {
+    const ids = [...new Set((seatIds || []).filter(Boolean))];
+    if (!bookingRef || !ids.length) {
+      throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'confirmSeats cần bookingRef và seatIds' });
+    }
+    const showtime = await this.showtimeRepo.findOne({ where: { id: showtimeId } });
+    if (!showtime) {
+      throw new RpcException({ code: status.NOT_FOUND, message: `Showtime ${showtimeId} not found` });
+    }
+    const seats = await this.masterDataSource.transaction(async (manager) => {
+      await manager
+        .createQueryBuilder()
+        .update(Seat)
+        .set({ status: 'booked', heldUntil: null, version: () => 'version + 1' })
+        .where(`showtime_id = :showtimeId AND id IN (:...ids) AND booking_ref = :ref AND status = 'held' AND held_until > now()`, { showtimeId, ids, ref: bookingRef })
+        .execute();
+      const list = await manager.find(Seat, { where: { id: In(ids), showtimeId }, order: { id: 'ASC' } });
+      if (list.length !== ids.length || !list.every((s) => s.status === 'booked' && s.bookingRef === bookingRef)) {
+        throw new RpcException({ code: status.FAILED_PRECONDITION, message: 'Hết thời gian giữ ghế — ghế đã được trả lại cho người khác' });
+      }
+      return list;
+    });
+    this.stats.primaryWrites++;
+    await this.invalidateSeats(showtimeId);
+    console.log(`[INVENTORY-SERVICE] [HOST: ${this.hostname}] Confirm ref=${bookingRef} showtime=${showtimeId} seats=${ids.join(',')}`);
+    return {
+      success: true,
+      message: `Confirmed ${seats.length} seat(s)`,
+      showtimeId,
+      movieName: showtime.movieName,
+      room: showtime.room,
+      showTime: showtime.showTime,
+      startsAt: showtimeDto(showtime).startsAt,
+      seats: seats.map((s) => ({ seatId: s.id, seatCode: s.seatCode, price: seatPrice(showtime, s.seatCode) })),
+      replayed: false,
+      processedByHost: this.hostname,
+      timestamp: new Date().toISOString(),
+      heldUntil: '',
+      holdRemainingSeconds: 0,
+    };
+  }
+
+  // Bước bù trừ (Saga) / huỷ giữ chỗ: chỉ nhả những ghế đang được giữ bởi đúng bookingRef này
+  async releaseSeats(showtimeId: string, seatIds: string[], bookingRef: string, onlyHeld = false) {
     const ids = [...new Set((seatIds || []).filter(Boolean))];
     if (!bookingRef || !ids.length) {
       throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'releaseSeats cần bookingRef và seatIds' });
@@ -394,12 +506,11 @@ export class InventoryService implements OnModuleInit {
     const result = await this.masterDataSource
       .createQueryBuilder()
       .update(Seat)
-      .set({ status: 'available', bookingRef: null, version: () => 'version + 1' })
-      .where('showtime_id = :showtimeId AND id IN (:...ids) AND booking_ref = :ref AND status = :status', {
+      .set({ status: 'available', bookingRef: null, heldUntil: null, version: () => 'version + 1' })
+      .where(`showtime_id = :showtimeId AND id IN (:...ids) AND booking_ref = :ref AND status IN (${onlyHeld ? "'held'" : "'booked', 'held'"})`, {
         showtimeId,
         ids,
         ref: bookingRef,
-        status: 'booked',
       })
       .execute();
     const released = result.affected || 0;
@@ -408,10 +519,30 @@ export class InventoryService implements OnModuleInit {
     return { success: true, released };
   }
 
+  // Trả các ghế giữ chỗ đã quá hạn về trạng thái trống (chạy trên mọi máy; câu lệnh idempotent,
+  // máy đang là Standby / mất quorum thì lệnh ghi bị chặn và được bỏ qua)
+  private async sweepExpiredHolds() {
+    try {
+      const rows: { showtime_id: string }[] = await this.masterDataSource.query(
+        `UPDATE seats SET status = 'available', booking_ref = NULL, held_until = NULL, version = version + 1
+         WHERE status = 'held' AND held_until < now() RETURNING showtime_id`,
+      );
+      const list = Array.isArray(rows?.[0]) ? (rows[0] as any) : rows;
+      const showtimes = [...new Set((list || []).map((r: any) => r.showtime_id))] as string[];
+      if (showtimes.length) {
+        console.log(`[INVENTORY] [${this.nodeId}] Hết hạn giữ chỗ: trả ${list.length} ghế (suất ${showtimes.join(', ')})`);
+        await Promise.all(showtimes.map((id) => this.invalidateSeats(id)));
+      }
+    } catch (e) {}
+  }
+
+  // Xoá cache sơ đồ ghế + báo "ghế đã đổi" qua Redis pub/sub (API Gateway đẩy tiếp tới trình duyệt bằng SSE).
+  // PUBLISH trên Redis Master được nhân bản sang Replica, nên gateway ở máy nào nghe Redis tại chỗ cũng nhận được.
   private async invalidateSeats(showtimeId: string) {
     if (this.redisWrite) {
       try {
         await this.redisWrite.del(`seats:${showtimeId}`);
+        await this.redisWrite.publish('seats-changed', showtimeId);
       } catch (e) {}
     }
   }

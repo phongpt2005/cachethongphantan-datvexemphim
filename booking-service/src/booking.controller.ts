@@ -31,6 +31,26 @@ export class BookingController {
     return this.bookingService.createBooking(data.showtimeId, seatIds, data.userName, data.requestId || undefined, data.email || undefined).catch((e) => { throw asUnavailable(e); });
   }
 
+  @GrpcMethod('BookingService', 'CreateHold')
+  async createHold(data: { showtimeId: string; seatIds?: string[]; userName: string; requestId?: string; email?: string }) {
+    return this.bookingService.createHold(data.showtimeId, data.seatIds || [], data.userName, data.requestId || undefined, data.email || undefined).catch((e) => { throw asUnavailable(e); });
+  }
+
+  @GrpcMethod('BookingService', 'ConfirmHold')
+  async confirmHold(data: { holdId: string; paymentMethod: string }) {
+    return this.bookingService.confirmHold(data.holdId, data.paymentMethod).catch((e) => { throw asUnavailable(e); });
+  }
+
+  @GrpcMethod('BookingService', 'ReleaseHold')
+  async releaseHold(data: { holdId: string }) {
+    return this.bookingService.releaseHold(data.holdId).catch((e) => { throw asUnavailable(e); });
+  }
+
+  @GrpcMethod('BookingService', 'LookupTickets')
+  async lookupTickets(data: { email: string; code: string }) {
+    return this.bookingService.lookupTickets(data.email, data.code);
+  }
+
   @GrpcMethod('BookingService', 'GetBooking')
   async getBooking(data: { bookingId: string }) {
     return this.bookingService.getBooking(data.bookingId);

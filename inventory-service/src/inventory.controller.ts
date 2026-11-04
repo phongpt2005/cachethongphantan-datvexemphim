@@ -57,13 +57,18 @@ export class InventoryController {
   }
 
   @GrpcMethod('InventoryService', 'ReserveSeats')
-  async reserveSeats(data: { showtimeId: string; seatIds?: string[]; userName: string; bookingRef?: string }) {
-    return this.inventoryService.reserveSeats(data.showtimeId, data.seatIds || [], data.userName, data.bookingRef || undefined).catch((e) => { throw asUnavailable(e); });
+  async reserveSeats(data: { showtimeId: string; seatIds?: string[]; userName: string; bookingRef?: string; holdSeconds?: number }) {
+    return this.inventoryService.reserveSeats(data.showtimeId, data.seatIds || [], data.userName, data.bookingRef || undefined, data.holdSeconds || 0).catch((e) => { throw asUnavailable(e); });
+  }
+
+  @GrpcMethod('InventoryService', 'ConfirmSeats')
+  async confirmSeats(data: { showtimeId: string; seatIds?: string[]; bookingRef: string }) {
+    return this.inventoryService.confirmSeats(data.showtimeId, data.seatIds || [], data.bookingRef).catch((e) => { throw asUnavailable(e); });
   }
 
   @GrpcMethod('InventoryService', 'ReleaseSeats')
-  async releaseSeats(data: { showtimeId: string; seatIds?: string[]; bookingRef: string }) {
-    return this.inventoryService.releaseSeats(data.showtimeId, data.seatIds || [], data.bookingRef).catch((e) => { throw asUnavailable(e); });
+  async releaseSeats(data: { showtimeId: string; seatIds?: string[]; bookingRef: string; onlyHeld?: boolean }) {
+    return this.inventoryService.releaseSeats(data.showtimeId, data.seatIds || [], data.bookingRef, !!data.onlyHeld).catch((e) => { throw asUnavailable(e); });
   }
 
   @GrpcMethod('InventoryService', 'ResetData')
