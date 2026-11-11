@@ -84,14 +84,15 @@ Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy
 
 **Nói:** trang web trả vé ngay, còn email do một dịch vụ khác gửi qua hàng đợi. Đơn có thể do máy này xử lý mà email lại do máy kia gửi.
 
-### Phần 3 — Hai khách, hai máy, cùng một ghế, cùng một lúc (3 phút)
-**Làm:** A (Máy 1) và B (Máy 2) mở **cùng một suất**, chọn **cùng một ghế**, điền tên và email. Cả hai bấm **⏱ Đặt cùng lúc với người khác** (nút chỉ có ở `?demo=1`; bấm cách nhau vài giây cũng được). Nút hiện *"Sẽ gửi lúc 22:49:00 · còn 6 s"*: trình duyệt đo giờ máy chủ (thuật toán Cristian) và gửi yêu cầu giữ ghế đúng mốc giây chẵn chục.
-**Chỉ:**
-- Hai bên đều có dòng *"Gửi lúc 22:49:00.014 … qua Máy 2"* và *"Gửi lúc 22:49:00.015 … qua Máy 1"*: hai yêu cầu cách nhau **~1 ms**.
-- Một bên vào trang thanh toán (HTTP 201, đồng hồ giữ ghế 05:00). Bên kia nhận *"Ghế … vừa có người đặt hoặc đang được giữ"* (HTTP 409).
+### Phần 3 — Hai khách, hai máy, cùng một ghế (3 phút)
+**Làm:** A (Máy 1) và B (Máy 2) mở **cùng một suất**. Cả hai chọn **cùng một ghế**, điền tên và email.
+- Đếm "1-2-3" rồi cùng bấm *Tiếp tục thanh toán*: một người vào trang thanh toán với đồng hồ **05:00**. Người kia nhận *"Ghế … vừa có người đặt hoặc đang được giữ"*.
+- Nếu A bấm trước hẳn: ngay khi A bấm, sơ đồ của B đổi ghế đó thành ⏳ và B nhận thông báo *"Ghế … vừa được người khác đặt — đã bỏ khỏi lựa chọn"*. B không cần tải lại trang.
 
-**Làm tiếp:** người thắng bấm **Huỷ giữ ghế** → ghế trống lại ở cả hai cửa sổ ngay. Rồi A đặt và thanh toán một ghế khác → ghế đó thành ✕ ở cửa sổ B gần như tức thì.
-**Nói:** bấm tay thì luôn lệch vài trăm ms, nên nhóm hẹn giờ để hai yêu cầu thật sự tới cùng lúc. Hai máy chạy hai bản dịch vụ riêng, nhưng mọi lệnh ghi đều về **một** CSDL chính và ghế bị khoá ở đó; ai được là do CSDL quyết định, không do đồng hồ máy nào. Cửa sổ B đang đọc từ bản sao ở Máy 2, và bản sao nhận thay đổi trong vài ms.
+**Làm tiếp:** người thắng bấm **Huỷ giữ ghế** → ghế trống lại ở cả hai cửa sổ. Rồi A đặt và thanh toán một ghế khác → ghế đó thành ✕ ở cửa sổ B gần như tức thì.
+**Chỉ:** vé mua ở cửa sổ B (Máy 2) vẫn ghi *"ghi vào CSDL chính ở Máy 1"*: máy nào nhận đơn thì lệnh ghi cũng về một chỗ.
+**Nói:** hai máy chạy hai bản dịch vụ riêng, nhưng mọi lệnh ghi đều về **một** CSDL chính. Ghế bị khoá ở đó nên không thể bán trùng. Cửa sổ B đang đọc từ bản sao ở Máy 2, và bản sao nhận thay đổi trong vài ms.
+
 
 > Không có tài khoản đăng nhập: khách đặt vé bằng tên + email (như mua vé không cần đăng ký). "Hai người" là hai cửa sổ trình duyệt riêng (A thường, B ẩn danh) hoặc hai điện thoại.
 
