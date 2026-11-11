@@ -123,6 +123,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         userName,
         email: email || null,
         status: 'CONFIRMED',
+        node: this.nodeId,
       }),
     );
     let inserted = 0;
@@ -213,34 +214,31 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       .execute();
     const fresh: { id: string; created_at: Date }[] = result.raw || [];
     if (fresh.length) {
-      await manager.insert(
-        OutboxEvent,
-        fresh.map((r): Partial<OutboxEvent> => {
-          const b = rows.find((x) => x.id === r.id)!;
-          return {
-            id: uuidv4(),
-            pattern: 'booking.confirmed',
-            payload: {
-              bookingId: b.id,
-              requestId: b.requestId,
-              seatId: b.seatId,
-              seatCode: b.seatCode,
-              movieName: b.movieName,
-              price: b.price,
-              showtimeId: b.showtimeId,
-              userName: b.userName,
-              email: b.email,
-              paymentRef: b.paymentRef,
-              room: b.room,
-              showTime: b.showTime,
-              startsAt: isoOrEmpty(b.startsAt),
-              status: 'CONFIRMED',
-              createdAt: new Date(r.created_at).toISOString(),
-              processedByHost: this.hostname,
-            },
-          };
-        }) as any[],
-      );
+      // Một sự kiện cho cả đơn -> khách nhận MỘT email chứa mọi vé của đơn
+      const list = fresh.map((r) => ({ b: rows.find((x) => x.id === r.id)!, createdAt: new Date(r.created_at).toISOString() }));
+      const first = list[0].b;
+      await manager.insert(OutboxEvent, {
+        id: uuidv4(),
+        pattern: 'booking.confirmed',
+        payload: {
+          requestId: first.requestId,
+          bookingId: first.id,
+          tickets: list.map(({ b }) => ({ bookingId: b.id, seatCode: b.seatCode, price: b.price ?? 0 })),
+          totalPrice: list.reduce((t, { b }) => t + (b.price ?? 0), 0),
+          movieName: first.movieName,
+          showtimeId: first.showtimeId,
+          room: first.room,
+          showTime: first.showTime,
+          startsAt: isoOrEmpty(first.startsAt),
+          userName: first.userName,
+          email: first.email,
+          paymentMethod: first.paymentMethod,
+          paymentRef: first.paymentRef,
+          createdAt: list[0].createdAt,
+          node: this.nodeId,
+          processedByHost: this.hostname,
+        },
+      } as any);
     }
     return fresh.length;
   }
@@ -368,6 +366,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         paymentMethod,
         paymentRef,
         status: 'CONFIRMED',
+        node: this.nodeId,
       }),
     );
     let inserted = 0;
@@ -537,6 +536,42 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         paymentRef: b.paymentRef || '',
         createdAt: isoOrEmpty(b.createdAt),
       })),
+    };
+  }
+
+  // Trang quản trị: các vé bán gần nhất + doanh thu hôm nay (giờ Việt Nam). Đọc từ CSDL chính.
+  async listRecent(limit = 30) {
+    const n = Math.max(1, Math.min(Number(limit) || 30, 100));
+    const [list, [stats]] = await Promise.all([
+      this.bookingRepo.createQueryBuilder('b').where("b.showtime_id <> '1'").orderBy('b.created_at', 'DESC').limit(n).getMany(),
+      this.dataSource.query(`
+        SELECT count(*)::int AS "ticketsTotal",
+               count(*) FILTER (WHERE ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)::int AS "ticketsToday",
+               coalesce(sum(price) FILTER (WHERE ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date), 0)::int AS "revenueToday",
+               count(*) FILTER (WHERE node = 'node1')::int AS "byNode1",
+               count(*) FILTER (WHERE node = 'node2')::int AS "byNode2"
+        FROM bookings WHERE showtime_id <> '1'`),
+    ]);
+    return {
+      tickets: list.map((b) => ({
+        bookingId: b.id,
+        seatId: b.seatId,
+        seatCode: b.seatCode || '',
+        movieName: b.movieName || '',
+        showtimeId: b.showtimeId,
+        room: b.room || '',
+        showTime: b.showTime || '',
+        startsAt: isoOrEmpty(b.startsAt),
+        price: b.price ?? 0,
+        status: b.status,
+        userName: b.userName,
+        paymentRef: b.paymentRef || '',
+        createdAt: isoOrEmpty(b.createdAt),
+        node: b.node || '',
+        requestId: b.requestId || '',
+        email: b.email || '',
+      })),
+      ...stats,
     };
   }
 

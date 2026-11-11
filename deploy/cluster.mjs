@@ -6,6 +6,7 @@
 //   node deploy/cluster.mjs down 1|2|3|all [--wipe]              dừng node (--wipe: xoá sạch dữ liệu để làm lại từ đầu)
 //   node deploy/cluster.mjs status                              trạng thái cả cụm nhìn từ máy này
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
+//   node deploy/cluster.mjs isolate | heal                      (tập dượt 1 máy) cắt / nối lại mạng của máy 1
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -41,6 +42,10 @@ export function readEnv() {
 }
 
 const rehearsal = (env) => env.NODE1_IP === env.NODE2_IP && env.NODE2_IP === env.NODE3_IP;
+// Tập dượt 1 máy: các container gọi nhau qua host.docker.internal (cố định, không phụ thuộc IP Wi-Fi);
+// còn lệnh chạy trên chính laptop thì gọi localhost
+export const REHEARSAL_HOST = 'host.docker.internal';
+const local = (h) => (h === REHEARSAL_HOST ? 'localhost' : h);
 
 function run(argv) {
   const r = spawnSync('docker', argv, { stdio: 'inherit' });
@@ -68,12 +73,8 @@ if (cmd === 'ip') {
   lanIps().forEach(({ name, ip }) => console.log(`${ip.padEnd(16)} ${name}`));
 } else if (cmd === 'init') {
   let ips = args.filter((a) => !a.startsWith('--'));
-  if (args.includes('--rehearsal')) {
-    const ip = lanIps()[0]?.ip;
-    if (!ip) throw new Error('Không tìm thấy IP LAN — hãy kết nối Wi-Fi');
-    ips = [ip, ip, ip];
-  }
-  if (ips.length !== 3 || !ips.every((ip) => IPV4.test(ip))) {
+  if (args.includes('--rehearsal')) ips = [REHEARSAL_HOST, REHEARSAL_HOST, REHEARSAL_HOST];
+  if (ips.length !== 3 || !ips.every((ip) => IPV4.test(ip) || ip === REHEARSAL_HOST)) {
     console.error('Cách dùng: node deploy/cluster.mjs init <IP_MAY1> <IP_MAY2> <IP_NODE3>   (xem IP: node deploy/cluster.mjs ip)');
     process.exit(1);
   }
@@ -85,7 +86,7 @@ if (cmd === 'ip') {
   const adminToken = given || old || demoAdminToken(ip1, ip2, ip3);
   if (!given && !old) console.log('⚠ ADMIN_TOKEN được suy ra từ IP (chỉ hợp cho demo). Chạy thật: init <IP1> <IP2> <IP3> --admin-token=<chuỗi bí mật>');
   fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\nADMIN_TOKEN=${adminToken}\n`);
-  console.log(`Đã ghi ${ENV_FILE}: máy 1=${ip1} máy 2=${ip2} Node 3=${ip3}${ip1 === ip2 && ip2 === ip3 ? '  (chế độ TẬP DƯỢT trên 1 máy)' : ''}`);
+  console.log(`Đã ghi ${ENV_FILE}: máy 1=${ip1} máy 2=${ip2} Node 3=${ip3}${ip1 === ip2 && ip2 === ip3 ? '  (chế độ 1 laptop: các nút gọi nhau qua host.docker.internal, không phụ thuộc Wi-Fi)' : ''}`);
 } else if (cmd === 'up') {
   const env = readEnv();
   if (rehearsal(env) && spawnSync('docker', ['network', 'inspect', 'moviebook-lan'], { stdio: 'ignore' }).status !== 0) {
@@ -113,7 +114,7 @@ if (cmd === 'ip') {
   }
   console.log('Chờ máy 2 tự hạ cấp về STANDBY…');
   for (let i = 0; i < 60; i++) {
-    const rs = await getJson(`http://${env.NODE1_IP}:8008/status`);
+    const rs = await getJson(`http://${local(env.NODE1_IP)}:8008/status`);
     if (rs.routes?.every((r) => r.primary?.startsWith(`${env.NODE1_IP}:550`) && r.backends[1].state === 'standby')) {
       // Máy 2 đã đăng ký lại là standby -> giờ mới ghi nhận máy 1 là primary trong metadata repmgr
       for (const ct of ['pg-inv-node1', 'pg-book-node1']) {
@@ -126,11 +127,37 @@ if (cmd === 'ip') {
   }
   console.log('Máy 2 chưa về Standby sau 2 phút — kiểm tra: node deploy/cluster.mjs status');
   process.exit(1);
+} else if (cmd === 'isolate' || cmd === 'heal') {
+  // Cô lập máy 1 khỏi máy 2 và Node 3 (như rút mạng máy 1), rồi nối lại.
+  // Trên 1 laptop: chặn các cổng CSDL giữa nhóm container máy 1 và phần còn lại bằng iptables.
+  // Web, Redis, RabbitMQ không bị chặn — chỉ đường CSDL, nơi quyết định "ai là chủ".
+  const env = readEnv();
+  if (!rehearsal(env)) {
+    console.log(cmd === 'isolate' ? 'Chạy thật trên 3 máy: tắt Wi-Fi của máy 1.' : 'Chạy thật trên 3 máy: bật lại Wi-Fi của máy 1.');
+    process.exit(0);
+  }
+  const ip = env.NODE1_IP;
+  const rules = [
+    // máy 1 không tới được máy 2 / Node 3
+    [['pg-inv-node1', 'pg-book-node1', 'pg-router-node1'], [5511, 5512, 5503, 5504]],
+    // máy 2 / Node 3 không tới được máy 1
+    [['pg-inv-node2', 'pg-book-node2', 'pg-router-node2', 'pg-inv-witness', 'pg-book-witness'], [5501, 5502]],
+  ];
+  for (const [cts, ports] of rules) {
+    for (const ct of cts) {
+      const script = cmd === 'isolate'
+        ? ports.map((p) => `iptables -A OUTPUT -p tcp -d ${ip} --dport ${p} -j DROP`).join(' && ')
+        : 'iptables -F OUTPUT';
+      const r = spawnSync('docker', ['exec', ct, 'sh', '-c', script], { encoding: 'utf8' });
+      if (r.status !== 0) console.log(`  ${ct}: ${(r.stderr || '').trim() || 'lỗi'}`);
+    }
+  }
+  console.log(cmd === 'isolate' ? 'Đã cắt mạng máy 1 (máy 1 không thấy máy 2 và Node 3).' : 'Đã nối lại mạng máy 1.');
 } else if (cmd === 'status') {
   const env = readEnv();
   const targets = [
-    ['Máy 1', `http://${env.NODE1_IP}:8008/status`, `http://${env.NODE1_IP}:3000/health`],
-    ['Máy 2', `http://${env.NODE2_IP}:8018/status`, `http://${env.NODE2_IP}:3100/health`],
+    ['Máy 1', `http://${local(env.NODE1_IP)}:8008/status`, `http://${local(env.NODE1_IP)}:3000/health`],
+    ['Máy 2', `http://${local(env.NODE2_IP)}:8018/status`, `http://${local(env.NODE2_IP)}:3100/health`],
   ];
   for (const [label, routerUrl, gwUrl] of targets) {
     const [router, gw] = await Promise.all([getJson(routerUrl), getJson(gwUrl)]);
@@ -142,8 +169,8 @@ if (cmd === 'ip') {
         [...r.backends.map((b) => `${b.addr}:${b.state}${b.timeline ? '/tl' + b.timeline : ''}${b.state === 'standby' && b.streaming === 0 ? '(KHÔNG NHẬN WAL!)' : ''}`), ...(r.witnesses || []).map((w) => `${w.addr}:${w.state}`)].join('  '));
     }
   }
-  const lb = await getJson(`http://${env.NODE3_IP}:8090/lb-health`);
-  console.log(`\nFrontend LB (Node 3) http://${env.NODE3_IP}:8090 : ${lb.error ? 'KHÔNG TRUY CẬP ĐƯỢC (' + lb.error + ')' : 'OK'}`);
+  const lb = await getJson(`http://${local(env.NODE3_IP)}:8090/lb-health`);
+  console.log(`\nFrontend LB (Node 3) http://${local(env.NODE3_IP)}:8090 : ${lb.error ? 'KHÔNG TRUY CẬP ĐƯỢC (' + lb.error + ')' : 'OK'}`);
 } else {
   console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).join('\n'));
 }

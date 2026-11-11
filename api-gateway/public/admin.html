@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản trị – PTIT Cinema</title>
+<style>
+  :root {
+    --bg: #0e0c11; --card: #1d1923; --line: #2e2836; --ink: #f3eef5; --muted: #a59bae;
+    --red: #e5484d; --gold: #f5c451; --ok: #46c37b; --warn: #f0a33a; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 "Segoe UI", "Open Sans", system-ui, sans-serif; }
+  a { color: inherit; }
+  header { border-bottom: 1px solid var(--line); background: #141118; position: sticky; top: 0; z-index: 5; }
+  .bar { max-width: 1240px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .logo { font-weight: 800; font-size: 18px; text-decoration: none; }
+  .logo span { color: var(--red); }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px; }
+  h2 { font-size: 16px; margin: 26px 0 12px; display: flex; align-items: baseline; gap: 10px; }
+  h2 small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .card h3 { margin: 0 0 10px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+  .card.down { border-color: #6b2a2d; }
+  .rows { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; align-items: center; }
+  .rows dt { color: var(--muted); }
+  .rows dd { margin: 0; text-align: right; }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+  .p-ok { background: #173a26; color: #7fe0a6; border-color: #24583a; }
+  .p-main { background: #3d2f0d; color: var(--gold); border-color: #6a531a; }
+  .p-bad { background: #3e1719; color: #ff9b9e; border-color: #6b2a2d; }
+  .p-warn { background: #3c2a10; color: #ffc77a; border-color: #6a4a1a; }
+  .p-dim { background: #24202a; color: var(--muted); border-color: var(--line); }
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+  .stat b { display: block; font-size: 24px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; background: #19151f; }
+  tr:last-child td { border-bottom: 0; }
+  td.num { text-align: right; white-space: nowrap; }
+  .seat { display: inline-block; background: #2a2431; border-radius: 5px; padding: 0 6px; margin: 0 3px 3px 0; font-weight: 600; }
+  tr.new td { animation: hl 2.5s ease-out; }
+  @keyframes hl { from { background: #3d2f0d; } to { background: transparent; } }
+  .queue { display: flex; gap: 28px; flex-wrap: wrap; align-items: center; }
+  .queue div b { font-size: 20px; display: block; }
+  .queue div span { color: var(--muted); font-size: 12px; }
+  .note { padding: 10px 14px; border-radius: 10px; background: #3e1719; color: #ffb3b5; border: 1px solid #6b2a2d; margin-top: 10px; display: none; }
+  .note.show { display: block; }
+  .login { max-width: 380px; margin: 80px auto; }
+  .login input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: #141118; color: var(--ink); font: inherit; margin: 10px 0; }
+  .btn { background: var(--red); color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; width: 100%; }
+  .links a { margin-left: 14px; color: var(--muted); }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, 1fr); } .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a class="logo" href="/admin">PTIT <span>Cinema</span> · Quản trị</a>
+    <span class="muted" id="served"></span>
+    <div class="grow"></div>
+    <span class="links"><a id="mailLink" target="_blank" rel="noopener">Hộp thư</a><a id="rabbitLink" target="_blank" rel="noopener">RabbitMQ</a><a href="/">Trang bán vé</a></span>
+  </div>
+</header>
+<main id="app"></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
+const LABEL = { node1: 'Máy 1', node2: 'Máy 2', node3: 'Node 3' };
+const time = (iso) => (iso ? new Date(iso).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '');
+const shortDate = (iso) => (iso ? new Date(iso).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' }) : '');
+
+const KEY = 'ptit-admin-token';
+const fromHash = /(?:^|[#&])token=([^&]+)/.exec(location.hash)?.[1];
+if (fromHash) { try { sessionStorage.setItem(KEY, decodeURIComponent(fromHash)); } catch {} history.replaceState(null, '', location.pathname); }
+const token = () => { try { return sessionStorage.getItem(KEY) || ''; } catch { return ''; } };
+
+async function api(path) {
+  try {
+    const res = await fetch(path, { cache: 'no-store', headers: { 'X-Admin-Token': token() } });
+    return { status: res.status, data: await res.json().catch(() => null) };
+  } catch { return { status: 0, data: null }; }
+}
+
+function loginPage(msg) {
+  $('app').innerHTML = `<form class="card login" id="login">
+    <h3>Đăng nhập quản trị</h3>
+    <div class="muted">Mã quản trị nằm trong deploy/cluster.env (ADMIN_TOKEN).</div>
+    <input id="tk" type="password" placeholder="Mã quản trị" autocomplete="current-password" autofocus>
+    <div class="note ${msg ? 'show' : ''}" style="margin:0 0 10px">${esc(msg || '')}</div>
+    <button class="btn">Vào trang quản trị</button>
+  </form>`;
+  $('login').addEventListener('submit', (e) => {
+    e.preventDefault();
+    try { sessionStorage.setItem(KEY, $('tk').value.trim()); } catch {}
+    start();
+  });
+}
+
+function shell() {
+  $('app').innerHTML = `
+    <h2>Máy chủ <small id="statusAt"></small></h2>
+    <div class="grid" id="machines"></div>
+    <div class="note" id="statusErr"></div>
+
+    <h2>Hàng đợi email <small>booking.confirmed</small></h2>
+    <div class="card queue" id="queue"></div>
+
+    <h2>Bán vé <small id="bookAt"></small></h2>
+    <div class="stats" id="stats"></div>
+    <div class="note" id="bookErr"></div>
+    <div style="margin-top:14px"><table>
+      <thead><tr><th>Lúc</th><th>Khách</th><th>Phim · suất</th><th>Ghế</th><th class="num">Tiền</th><th>Máy xử lý</th><th class="hide-sm">Mã đơn</th></tr></thead>
+      <tbody id="orders"><tr><td colspan="7" class="muted">Đang tải…</td></tr></tbody>
+    </table></div>`;
+}
+
+const pill = (cls, text) => `<span class="pill ${cls}">${esc(text)}</span>`;
+const up = (b, yes = 'Hoạt động', no = 'Không phản hồi') => (b ? pill('p-ok', yes) : pill('p-bad', no));
+// Phía đa số không thấy nút này, nhưng nút tự coi mình là chính -> đang bị cô lập
+function dbPillFor(state, self) {
+  if (state === 'down' && self === 'primary') return pill('p-warn', 'Bị cô lập · tự coi là chính');
+  return dbPill(state);
+}
+function dbPill(state) {
+  if (state === 'primary') return pill('p-main', 'Chính');
+  if (state === 'standby') return pill('p-ok', 'Dự phòng');
+  if (state === 'down') return pill('p-bad', 'Không phản hồi');
+  return pill('p-dim', '—');
+}
+function writePill(w) {
+  if (!w) return pill('p-dim', 'Không đọc được');
+  return w.ok ? pill('p-ok', `Được ghi · thấy ${w.visible}/${w.total}`) : pill('p-bad', `Chặn ghi · thấy ${w.visible}/${w.total}`);
+}
+
+function renderStatus(s) {
+  $('served').textContent = `Trang này do ${LABEL[s.servedBy] || s.servedBy} phục vụ`;
+  $('statusAt').textContent = `cập nhật ${time(s.at)}`;
+  const fix = (u) => u.replace('//host.docker.internal:', `//${location.hostname}:`);
+  $('mailLink').href = fix(s.links.mail);
+  $('rabbitLink').href = fix(s.links.rabbit);
+  const inv = s.db.inventory || { nodes: {} }, book = s.db.booking || { nodes: {} };
+  const leader = s.queue?.leader;
+  const rabbitPill = (n) => (s.machines[n].rabbit ? pill('p-ok', leader === n ? 'Chạy · leader' : 'Chạy') : pill('p-bad', 'Dừng'));
+  const card = (n) => {
+    const m = s.machines[n];
+    const bad = !m.gateway || inv.nodes[n]?.state === 'down' || (m.write && !m.write.ok);
+    return `<div class="card ${bad ? 'down' : ''}"><h3>${LABEL[n]}</h3><dl class="rows">
+      <dt>Web (API gateway)</dt><dd>${up(m.gateway)}</dd>
+      <dt>CSDL ghế</dt><dd>${dbPillFor(inv.nodes[n]?.state, m.self?.inventory)}</dd>
+      <dt>CSDL vé</dt><dd>${dbPillFor(book.nodes[n]?.state, m.self?.booking)}</dd>
+      <dt>Quyền ghi CSDL</dt><dd>${writePill(m.write)}</dd>
+      <dt>RabbitMQ</dt><dd>${rabbitPill(n)}</dd>
+    </dl></div>`;
+  };
+  const n3 = s.machines.node3;
+  $('machines').innerHTML = card('node1') + card('node2') + `<div class="card"><h3>Node 3 <span class="muted" style="font-weight:400;font-size:12px">trọng tài</span></h3><dl class="rows">
+      <dt>Cân bằng tải (cổng web chung)</dt><dd>${up(n3.lb)}</dd>
+      <dt>Trọng tài CSDL ghế</dt><dd>${up(inv.witness === 'witness', 'Hoạt động')}</dd>
+      <dt>Trọng tài CSDL vé</dt><dd>${up(book.witness === 'witness', 'Hoạt động')}</dd>
+      <dt>RabbitMQ</dt><dd>${rabbitPill('node3')}</dd>
+      <dt>Hộp thư</dt><dd>${up(n3.mail)}</dd>
+    </dl></div>`;
+  const q = s.queue;
+  $('queue').innerHTML = q ? `
+    <div><b>${q.ready}</b><span>email chờ gửi</span></div>
+    <div><b>${q.unacked}</b><span>đang gửi</span></div>
+    <div><b>${q.consumers}</b><span>dịch vụ email đang nghe</span></div>
+    <div><b>${esc(LABEL[q.leader] || q.leader || '—')}</b><span>leader hàng đợi</span></div>
+    <div><b>${q.members.length}/3</b><span>bản sao (${esc(q.members.map((m) => LABEL[m] || m).join(', '))})</span></div>
+    <div><b>${s.mail ? s.mail.total : '—'}</b><span>email trong hộp thư</span></div>`
+    : '<span class="muted">Không đọc được RabbitMQ</span>';
+}
+
+let known = new Set(), firstLoad = true;
+function renderBookings(b) {
+  $('bookAt').textContent = `cập nhật ${time(new Date().toISOString())}`;
+  $('stats').innerHTML = `
+    <div class="card stat"><b>${b.ticketsToday}</b><span>vé bán hôm nay</span></div>
+    <div class="card stat"><b>${money(b.revenueToday)}</b><span>doanh thu hôm nay</span></div>
+    <div class="card stat"><b>${b.ticketsTotal}</b><span>tổng số vé</span></div>
+    <div class="card stat"><b>${b.byNode.node1}</b><span>vé do Máy 1 xử lý</span></div>
+    <div class="card stat"><b>${b.byNode.node2}</b><span>vé do Máy 2 xử lý</span></div>`;
+  // Gom vé theo đơn (cùng requestId)
+  const orders = [];
+  const byId = {};
+  for (const t of b.tickets) {
+    const k = t.requestId || t.bookingId;
+    if (!byId[k]) orders.push((byId[k] = { ...t, seats: [], total: 0 }));
+    byId[k].seats.push(t.seatCode);
+    byId[k].total += t.price || 0;
+  }
+  const byCode = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+  orders.forEach((o) => o.seats.sort(byCode));
+  $('orders').innerHTML = orders.map((o) => {
+    const k = o.requestId || o.bookingId;
+    const isNew = !firstLoad && !known.has(k);
+    return `<tr class="${isNew ? 'new' : ''}">
+      <td>${esc(time(o.createdAt))}</td>
+      <td>${esc(o.userName)}<div class="muted" style="font-size:12px">${esc(o.email)}</div></td>
+      <td>${esc(o.movieName)}<div class="muted" style="font-size:12px">${esc(o.showTime)} · ${esc(shortDate(o.startsAt))} · ${esc(o.room)}</div></td>
+      <td>${o.seats.map((c) => `<span class="seat">${esc(c)}</span>`).join('')}</td>
+      <td class="num">${money(o.total)}</td>
+      <td>${o.node ? pill(o.node === 'node1' ? 'p-dim' : 'p-warn', LABEL[o.node] || o.node) : '—'}</td>
+      <td class="hide-sm muted" style="font-family:monospace;font-size:12px">${esc(String(k).slice(0, 8))}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="7" class="muted">Chưa có vé nào.</td></tr>';
+  known = new Set(orders.map((o) => o.requestId || o.bookingId));
+  firstLoad = false;
+}
+
+let timer;
+async function tick() {
+  const [s, b] = await Promise.all([api('/admin/status'), api('/admin/bookings?limit=40')]);
+  if (s.status === 401 || s.status === 403) { clearTimeout(timer); return loginPage(s.status === 403 ? 'Trang quản trị đang tắt (chưa đặt ADMIN_TOKEN).' : token() ? 'Sai mã quản trị.' : ''); }
+  if (!$('machines')) shell();
+  if (s.status === 200 && s.data) { renderStatus(s.data); $('statusErr').classList.remove('show'); }
+  else { $('statusErr').textContent = 'Không lấy được trạng thái máy chủ — đang thử lại.'; $('statusErr').classList.add('show'); }
+  if (b.status === 200 && b.data) { renderBookings(b.data); $('bookErr').classList.remove('show'); }
+  else { $('bookErr').textContent = `Chưa đọc được danh sách vé (HTTP ${b.status || 'lỗi mạng'}) — đang thử lại.`; $('bookErr').classList.add('show'); }
+  timer = setTimeout(tick, 2000);
+}
+function start() { clearTimeout(timer); tick(); }
+start();
+</script>
+</body>
+</html>

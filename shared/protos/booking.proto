@@ -12,6 +12,21 @@ service BookingService {
   rpc ReleaseHold (ReleaseHoldRequest) returns (HoldResponse);
   // "Vé của tôi" theo email + một mã vé (không phụ thuộc trình duyệt)
   rpc LookupTickets (LookupTicketsRequest) returns (TicketsResponse);
+  // Trang quản trị: vé bán gần nhất + thống kê
+  rpc ListRecent (ListRecentRequest) returns (RecentResponse);
+}
+
+message ListRecentRequest {
+  int32 limit = 1;
+}
+
+message RecentResponse {
+  repeated TicketDetail tickets = 1;
+  int32 ticketsTotal = 2;
+  int32 ticketsToday = 3;
+  int32 revenueToday = 4;
+  int32 byNode1 = 5;
+  int32 byNode2 = 6;
 }
 
 message CreateBookingRequest {
@@ -147,6 +162,9 @@ message TicketDetail {
   string userName = 11;
   string paymentRef = 12;
   string createdAt = 13;
+  string node = 14;
+  string requestId = 15;
+  string email = 16;
 }
 
 message TicketsResponse {

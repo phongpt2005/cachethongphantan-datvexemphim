@@ -7,7 +7,7 @@
 #
 #   Cổng mở ra mạng LAN:
 #     8090  Frontend LB (client)     5503  Witness inventory    5504  Witness booking
-#     15694 RabbitMQ UI
+#     15694 RabbitMQ UI          8025  Hộp thư (Mailpit)    1025  SMTP
 # ==============================================================================
 name: node3
 
@@ -67,6 +67,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
+  # Hộp thư của rạp (máy chủ thư thử nghiệm): notification-service ở 2 máy gửi email vé vào đây.
+  # Xem hộp thư: http://<IP Node 3>:8025
+  mailpit:
+    image: axllent/mailpit:v1.24
+    container_name: mailpit
+    restart: unless-stopped
+    environment:
+      MP_MAX_MESSAGES: 2000
+    ports: ["8025:8025", "1025:1025"]
 
   frontend-lb:
     image: nginx:alpine

@@ -19,6 +19,7 @@ interface BookingGrpcService {
   confirmHold(data: { holdId: string; paymentMethod: string }): Observable<any>;
   releaseHold(data: { holdId: string }): Observable<any>;
   lookupTickets(data: { email: string; code: string }): Observable<any>;
+  listRecent(data: { limit: number }): Observable<any>;
   resetData(data: any): Observable<any>;
 }
 
@@ -175,7 +176,12 @@ export class GatewayService implements OnModuleInit {
   }
 
   confirmHold(holdId: string, paymentMethod: string) {
-    return this.bookingCall(() => call(this.bookingGrpc.confirmHold({ holdId, paymentMethod })));
+    return this.bookingCall(async () => {
+      const t0 = Date.now();
+      const res = await call(this.bookingGrpc.confirmHold({ holdId, paymentMethod }));
+      // Dữ kiện cho chế độ demo của trang web: vé được ghi vào CSDL chính ở máy nào, mất bao lâu
+      return { ...res, writtenTo: await this.currentPrimary(), tookMs: Date.now() - t0 };
+    });
   }
 
   releaseHold(holdId: string) {
@@ -187,6 +193,34 @@ export class GatewayService implements OnModuleInit {
       const res = await call(this.bookingGrpc.lookupTickets({ email, code }));
       return { tickets: res?.tickets || [] };
     });
+  }
+
+  listRecent(limit: number) {
+    return this.bookingCall(async () => {
+      const res = await call(this.bookingGrpc.listRecent({ limit }));
+      return {
+        tickets: res?.tickets || [],
+        ticketsTotal: res?.ticketsTotal || 0,
+        ticketsToday: res?.ticketsToday || 0,
+        revenueToday: res?.revenueToday || 0,
+        byNode: { node1: res?.byNode1 || 0, node2: res?.byNode2 || 0 },
+      };
+    });
+  }
+
+  // CSDL chính hiện tại (node1 | node2) theo pg-router của máy này, nhớ 1 giây
+  private primaryCache = { at: 0, value: '' };
+  async currentPrimary(): Promise<string> {
+    if (Date.now() - this.primaryCache.at < 1000) return this.primaryCache.value;
+    let value = '';
+    try {
+      const res = await fetch(`${process.env.PG_ROUTER_URL || 'http://pg-router:8008'}/status`, { signal: AbortSignal.timeout(800) });
+      const route = (await res.json()).routes?.find((r: any) => r.name === 'booking');
+      const idx = route?.backends?.findIndex((b: any) => b.addr === route.primary) ?? -1;
+      value = idx >= 0 ? `node${idx + 1}` : '';
+    } catch {}
+    this.primaryCache = { at: Date.now(), value };
+    return value;
   }
 
   async getBooking(bookingId: string) {

@@ -6,11 +6,11 @@
 
 ---
 
-## 🏛️ 1. Kiến Trúc Tổng Thể Hệ Thống
+## 1. Kiến Trúc Tổng Thể Hệ Thống
 
-Hệ thống được thiết kế theo đúng mô hình kiến trúc phân tán chuẩn doanh nghiệp:
+Sơ đồ dưới đây là bản chạy 1 máy (`docker-compose.yml` gốc); bản 3 nút xem mục 3.
 
-### 📐 Sơ Đồ Kiến Trúc (Mermaid Diagram)
+### Sơ Đồ Kiến Trúc (Mermaid Diagram)
 
 ```mermaid
 graph TD
@@ -34,7 +34,7 @@ graph TD
     end
 ```
 
-### 📐 Sơ Đồ ASCII Art
+### Sơ Đồ ASCII Art
 
 ```text
 [ Client / Demo Scripts ]
@@ -74,13 +74,13 @@ graph TD
 
 ---
 
-## 🌟 2. Ánh Xạ 7 Đặc Trưng Của Hệ Thống Phân Tán Vào Dự Án
+## 2. Ánh Xạ 7 Đặc Trưng Của Hệ Thống Phân Tán Vào Dự Án
 
 | STT | Đặc Trưng Phân Tán | Thành Phần Triển Khai Thực Tế | Giá Trị Minh Chứng |
 | :--- | :--- | :--- | :--- |
-| **1** | **Transparency** *(Tính trong suốt)* | `api-gateway` làm facade duy nhất | Client chỉ gọi `POST /booking`, hoàn toàn ẩn giấu 4 microservices, 2 DB, gRPC và RabbitMQ phía sau. |
+| **1** | **Transparency** *(Tính trong suốt)* | `api-gateway` làm facade duy nhất | Client chỉ gọi `POST /booking`, che giấu 4 microservices, 2 DB, gRPC và RabbitMQ phía sau. |
 | **2** | **Openness** *(Tính mở)* | `shared/protos/*.proto` | Chuẩn IDL Protobuf v3 cho phép bất kỳ ngôn ngữ nào (Go, Java, Rust) kết nối mà không đổi kiến trúc. |
-| **3** | **Concurrency Control** *(Chống trùng vé)* | `inventory-service` (Pessimistic & Optimistic) | Giải quyết triệt để xung đột khi 10 người cùng đặt 1 ghế cuối. Hỗ trợ cả 2 cơ chế khoá. |
+| **3** | **Concurrency Control** *(Chống trùng vé)* | `inventory-service` (Pessimistic & Optimistic) | Nhiều người cùng đặt một ghế thì chỉ một người được. Hỗ trợ cả 2 cơ chế khoá. |
 | **4** | **Scalability** *(Khả năng mở rộng)* | `docker compose up --scale booking-service=3` & Nginx | Mở rộng ngang các instance xử lý đơn hàng, Nginx round-robin gRPC tự động phát hiện container mới. |
 | **5** | **Fault Tolerance & Partial Failure** | `RabbitMQ` durable queue & `notification-service` | Tắt notification-service giữa chừng, luồng đặt vé vẫn hoàn tất; khi bật lại, worker tự xử lý bù. |
 | **6** | **Asynchronous Decoupling** | Message Pattern `booking.confirmed` qua AMQP | Tách rời thời gian xử lý: Đặt vé phản hồi tức thì, gửi email hoá đơn được đẩy về hậu trường. |
@@ -88,9 +88,17 @@ graph TD
 
 ---
 
-## 🚀 3. Triển Khai Trên 3 Máy (2 máy vật lý + Node 3 trọng tài, cùng Wi-Fi)
+## 3. Triển Khai (2 máy + Node 3 trọng tài)
 
-Yêu cầu: Docker Desktop + Node.js ≥ 18 trên cả 3 máy. Hướng dẫn chi tiết (firewall, hotspot, phân vai, xử lý sự cố) ở [`DEMO-GUIDE.md`](DEMO-GUIDE.md). Sơ đồ: [`diagrams/01_tong_the_he_thong_phan_tan.png`](diagrams/01_tong_the_he_thong_phan_tan.png).
+**Chạy trên 1 laptop** (3 nút là 3 nhóm container, dùng khi demo):
+
+```bash
+node deploy/cluster.mjs init --rehearsal
+node deploy/cluster.mjs up all
+node demo/00-preflight.mjs
+```
+
+**Chạy trên 3 laptop thật cùng Wi-Fi** (Docker Desktop + Node.js ≥ 18 trên cả 3 máy; firewall: `deploy/windows/setup.cmd`). Sơ đồ: [`diagrams/01_tong_the_he_thong_phan_tan.png`](diagrams/01_tong_the_he_thong_phan_tan.png).
 
 ```bash
 node deploy/cluster.mjs ip                                     # xem IP Wi-Fi của máy này
@@ -103,8 +111,6 @@ node deploy/cluster.mjs failback                               # (máy 1) đưa 
 node demo/00-preflight.mjs                                     # kiểm tra toàn cụm
 ```
 
-Chỉ có 1 laptop để tập dượt: `node deploy/cluster.mjs init --rehearsal` rồi `node deploy/cluster.mjs up all`.
-
 | Thư mục | Nội dung |
 | :--- | :--- |
 | `deploy/node1`, `node2`, `node3` | Docker Compose cho từng máy (+ `lan.yml` khi chạy thật, `rehearsal.yml` khi tập dượt 1 máy) |
@@ -115,7 +121,7 @@ Chỉ có 1 laptop để tập dượt: `node deploy/cluster.mjs init --rehearsa
 
 | Địa chỉ | Máy 1 | Máy 2 | Node 3 |
 | :--- | :--- | :--- | :--- |
-| Website đặt vé (Frontend LB) · Demo Console `/console.html` | — | — | `:8090` |
+| Website đặt vé (Frontend LB) · Quản trị `/admin` · Hộp thư `:8025` | — | — | `:8090` |
 | API Gateway | `:3000` | `:3100` | — |
 | PostgreSQL inventory / booking | `:5501` / `:5502` | `:5511` / `:5512` | witness `:5503` / `:5504` |
 | pg-router status | `:8008/status` | `:8018/status` | — |
@@ -125,42 +131,24 @@ Chạy nhanh trên 1 máy (phát triển, không có replication): `docker compo
 
 ---
 
-## 🎬 4. Bộ Demo Đặc Trưng Hệ Phân Tán
+## 4. Demo
 
-```bash
-node demo/run.mjs            # menu chọn kịch bản (chạy trên Node 3)
-node demo/run.mjs 5          # chạy thẳng kịch bản 5
-node demo/run.mjs all --auto # chạy toàn bộ để tập dượt
-```
+Demo thực hiện ngay trên website: đặt vé như khách thật, tắt dịch vụ trong Docker Desktop, xem website, hộp thư và trang quản trị phản ứng. Kịch bản từng bước (bấm gì, xem gì, nói gì, số liệu đo): 👉 [`DEMO-GUIDE.md`](DEMO-GUIDE.md)
 
-| # | Kịch bản | Đặc trưng |
-| :---: | :--- | :--- |
-| 01 | Một địa chỉ duy nhất — 2 máy vật lý phía sau | Transparency |
-| 02 | 10 khách ở 2 máy giành ghế cuối A20 (pessimistic / optimistic) | Concurrency control |
-| 03 | Dịch vụ email & một nút RabbitMQ chết — máy 2 tiếp quản, không mất email | Fault tolerance + Async (Raft) |
-| 04 | Đứt mạng máy 1 ↔ máy 2 — Node 3 phủ quyết, không sinh 2 Primary | Chống split-brain |
-| 05 | Primary máy 1 sập — máy 2 tự thăng cấp, máy 1 quay lại tự về Standby | Auto-failover + fencing |
-| 06 | Bán ở máy 1 — máy 2 thấy "đã bán" sau vài ms | Replication / chống vé ma |
-| 07 | Đo độ lệch đồng hồ 2 máy bằng thuật toán Cristian | No global clock |
-| 08 | Nhân bản booking-service ×3 + cache-aside (bổ sung) | Scalability |
-| 09 | Dịch vụ kho ghế chết — circuit breaker ngắt mạch (bổ sung) | Fault tolerance |
-| 10 | Tắt Wi-Fi máy 1 — máy 1 tự chặn ghi, máy 2 lên thay, nối lại tự về Standby | Partition + self-fencing |
+| Địa chỉ (chạy trên 1 laptop) | Nội dung |
+| :--- | :--- |
+| `http://localhost:8090/` | Website đặt vé qua cổng chung (Frontend LB trên Node 3). Thêm `?demo=1` để hiện máy phục vụ và nơi ghi vé |
+| `http://localhost:3000/` · `http://localhost:3100/` | Cùng website nhưng vào thẳng Máy 1 / Máy 2 |
+| `http://localhost:8090/admin` | Trang quản trị rạp: vai trò CSDL của từng máy, quyền ghi, RabbitMQ, hàng đợi email, vé bán gần đây (đăng nhập bằng `ADMIN_TOKEN`) |
+| `http://localhost:8025/` | Hộp thư (Mailpit): email vé có mã QR do notification-service gửi |
 
-**Website đặt vé PTIT Cinema** `http://<IP Node 3>:8090/`: lịch chiếu mở bán 3 ngày tới (không bán suất đã bắt đầu), sơ đồ ghế cập nhật trực tiếp qua SSE, đặt nhiều ghế, giữ ghế 5 phút + thanh toán mô phỏng, vé có mã QR, "Vé của tôi" lấy lại được trên máy khác bằng email + mã vé. Thêm `?demo=1` để hiện máy chủ đang phục vụ.
-
-**Demo Console** `http://<IP Node 3>:8090/console.html`: sơ đồ ghế + 10 khách tranh A20; tab *Trạng thái cụm* hiển thị trực tiếp Primary/Standby/Witness.
+Lệnh hỗ trợ: `node demo/00-preflight.mjs` (kiểm tra cụm) · `node deploy/cluster.mjs failback` (đưa CSDL chính về Máy 1) · `node deploy/cluster.mjs isolate | heal` (cắt / nối mạng Máy 1).
 
 Demo bổ trợ lý thuyết Chương 3 (luồng, container): `demo/extra-chuong3/`, chạy với `docker-compose.yml` gốc.
 
 ---
 
-## 📖 5. Hướng Dẫn Demo Chi Tiết
-
-Kịch bản thuyết trình từng bước (phân vai, câu chốt, số liệu đo thật, xử lý sự cố, câu hỏi hội đồng): 👉 [`DEMO-GUIDE.md`](DEMO-GUIDE.md)
-
----
-
-## 🔌 6. Danh Mục REST API Gateway
+## 5. Danh Mục REST API Gateway
 
 | Method | Endpoint | Mô tả | Trạng thái phản hồi |
 | :--- | :--- | :--- | :--- |
@@ -176,9 +164,10 @@ Kịch bản thuyết trình từng bước (phân vai, câu chốt, số liệu
 | `GET` | `/booking/:id` | Tra cứu chi tiết vé theo ID | 200 OK / 404 Not Found |
 | `POST` | `/dev/reset` | Đưa trạng thái ghế A20 về trống để demo lại | 200 OK |
 | `GET` | `/health/deep` | Trạng thái circuit breaker của gateway | 200 OK |
+| `GET` | `/admin/status` | Trang quản trị: vai trò CSDL, quyền ghi, RabbitMQ, hàng đợi, hộp thư của cả 3 máy | 200 OK |
+| `GET` | `/admin/bookings` | Trang quản trị: vé bán gần nhất, doanh thu hôm nay, số vé mỗi máy xử lý | 200 OK |
 | `GET` | `/lab/cluster` | Ảnh chụp máy này: Primary/Standby, repmgr, Redis, hàng đợi, circuit, bản sao booking | 200 OK |
 | `POST` | `/lab/lock-strategy?mode=optimistic` | Đổi chiến lược khoá của inventory-service lúc đang chạy | 200 OK |
 | `GET` | `/lab/runtime`, `/lab/block`, `/lab/offload`, `/lab/slow` | Phục vụ demo bổ trợ Chương 3 (luồng, container) | 200 OK |
 
-> `/dev/*` và `/lab/*` cần header `X-Admin-Token` = `ADMIN_TOKEN` (ghi trong `deploy/cluster.env`; chạy `docker-compose.yml` gốc là `dev-admin`). Không đặt `ADMIN_TOKEN` thì các endpoint này bị tắt. Chạy thật: `node deploy/cluster.mjs init <IP1> <IP2> <IP3> --admin-token=<chuỗi bí mật>`. Demo Console: mở `/console.html#token=<khoá>`.
-# cachethongphantan-datvexemphim
+> `/admin/*`, `/dev/*` và `/lab/*` cần header `X-Admin-Token` = `ADMIN_TOKEN` (ghi trong `deploy/cluster.env`; chạy `docker-compose.yml` gốc là `dev-admin`). Không đặt `ADMIN_TOKEN` thì các endpoint này bị tắt. Chạy thật: `node deploy/cluster.mjs init <IP1> <IP2> <IP3> --admin-token=<chuỗi bí mật>`. Trang quản trị: mở `/admin` rồi nhập khoá.

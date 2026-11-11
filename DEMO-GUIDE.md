@@ -1,219 +1,192 @@
-# HƯỚNG DẪN DEMO — HỆ THỐNG ĐẶT VÉ XEM PHIM PHÂN TÁN (2 MÁY VẬT LÝ + NODE 3 TRỌNG TÀI)
+# Hướng dẫn demo — PTIT Cinema trên 1 laptop
 
-> Kiến trúc **giữ nguyên như lần bảo vệ trước** (slide "Mô hình Active-Standby hai máy vật lý", [diagrams/01](diagrams/01_tong_the_he_thong_phan_tan.png)), Node 3 nay là một laptop thật cùng Wi-Fi.
-> Lần này nhóm khắc phục 3 tình huống kiến trúc cũ chưa xử lý và **demo trực tiếp** từng tình huống:
-> 1. Primary bị **cô lập** (máy 1 mất mạng nhưng vẫn sống) → máy 1 tự chặn ghi, không có 2 nơi cùng bán vé.
-> 2. Primary cũ **quay lại** → tự `pg_rewind` về Standby, không thành 2 Primary.
-> 3. Hàng đợi **2 nút mất đa số** khi 1 máy chết → RabbitMQ 3 nút (thêm nút trên Node 3), quorum queue Raft.
->
-> **Nguyên tắc nói:** 1 câu "vì sao" → chạy lệnh → chỉ vào con số → 1 câu kết luận.
+Mọi tính chất phân tán được cho xem **trên chính website**: một người đặt vé như khách thật, một người tắt dịch vụ trong **Docker Desktop**, cả phòng nhìn website, hộp thư và trang quản trị phản ứng thế nào. Lời giải thích do người trình bày tự nói.
 
 ---
 
-## 0. Kiến trúc chạy thật
+## 1. Kiến trúc khi chạy trên 1 máy
 
-| Máy | Vai trò | Chạy gì |
+Cả 3 nút chạy trên 1 laptop dưới dạng **3 nhóm container**. Các nhóm chỉ nói chuyện với nhau qua địa chỉ IP và cổng, giống 3 máy thật. Bấm Stop cả một nhóm tương đương tắt một máy.
+
+| Nhóm (Docker Desktop) | Vai trò | Container hay dùng khi demo |
 | :--- | :--- | :--- |
-| **Máy 1** — Primary node | Nhận mọi lệnh ghi lúc đầu | Bộ service đầy đủ · PostgreSQL **PRIMARY** (inventory_db, booking_db) · Redis **MASTER** · RabbitMQ #1 · pg-router |
-| **Máy 2** — Secondary node | Bản sao dự phòng, phục vụ đọc | Bộ service đầy đủ · PostgreSQL **STANDBY** · Redis **REPLICA** · RabbitMQ #2 · pg-router |
-| **Node 3** — Trọng tài (máy chiếu) | Bỏ phiếu đa số, điểm vào cho client | Witness ×2 (repmgr) · RabbitMQ #3 · **Frontend LB** `:8090` (website đặt vé) · chạy các script demo |
+| `node1` — **Máy 1** | Web + dịch vụ, CSDL **chính**, Redis Master, RabbitMQ #1 | `gateway-node1`, `pg-inv-node1`, `pg-book-node1`, `notification-node1`, `rabbitmq-node1` |
+| `node2` — **Máy 2** | Web + dịch vụ, CSDL **dự phòng**, Redis Replica, RabbitMQ #2 | `notification-node2`, `rabbitmq-node2` |
+| `node3` — **Node 3** | Trọng tài bỏ phiếu ×2, RabbitMQ #3, **cổng web chung** `:8090`, **hộp thư** `:8025` | `rabbitmq-node3` |
 
-| Cơ chế | Hoạt động thế nào |
-| :--- | :--- |
-| **Bỏ phiếu 2/3 + phủ quyết** | Standby chỉ lên Primary khi thấy đa số nút **và** Node 3 không còn thấy Primary cũ (`primary_visibility_consensus`) |
-| **pg-router** (mỗi máy) | Ứng dụng chỉ ghi vào `pg-router`; router tìm Primary hiện tại. Router chỉ cho ghi khi còn thấy **≥ 2/3 nút**, nên máy bị cô lập tự chặn ghi (self-fencing) |
-| **Tự hạ cấp / rejoin** | Primary cũ thấy nút khác là Primary với timeline cao hơn → tự dừng → khởi động lại bằng `pg_rewind` thành Standby |
-| **Quorum queue (Raft)** | `booking.confirmed` có 3 bản sao trên 3 máy; chết 1 nút vẫn chạy, leader được bầu lại |
-| **LB tự né máy lỗi** | Máy đang failover/mất quorum trả 503 → Frontend LB gửi lại sang máy kia (đặt vé an toàn nhờ khoá ghế trên Primary) |
+Khi được hỏi "1 máy thì sao gọi là phân tán", trả lời: *các nhóm không dùng chung bộ nhớ hay ổ đĩa, chỉ giao tiếp qua mạng. Đem nhóm `node2` sang laptop khác chỉ cần đổi IP (`cluster.mjs init <IP1> <IP2> <IP3>`), không đổi dòng code nào.* Hai điều 1 laptop **không** cho thấy được: độ lệch đồng hồ giữa các máy (các container dùng chung đồng hồ) và việc rút dây mạng thật (xem phần 7).
 
 ---
 
-## 1. Chuẩn bị (làm 1 lần)
+## 2. Chuẩn bị
 
-| Hạng mục | Yêu cầu |
-| :--- | :--- |
-| 3 laptop | Windows 10/11, Docker Desktop đang *Engine running*, Node.js ≥ 18, Git. Máy 1 và máy 2 nên ≥ 8 GB RAM (Docker ≥ 4 GB); Node 3 cần ít hơn |
-| Mạng | **Phát hotspot từ 1 điện thoại** cho cả 3 laptop. Wi-Fi trường/phòng thi thường chặn các máy nói chuyện với nhau |
-| Kiểu mạng | Settings → Network → Wi-Fi → **Network profile type = Private** (cả 3 máy) |
-| Firewall | PowerShell **Run as Administrator** trên từng máy (xem lệnh bên dưới) |
-| Không ngủ máy | Settings → Power → Screen/Sleep = Never khi cắm sạc |
+### Một lần
+1. **Đồng hồ Windows phải đúng giờ**: Settings → Time & language → Date & time → bật *Set time automatically* → **Sync now**. Đồng hồ sai thì lệnh build báo lỗi `Release file … is not valid yet` và lịch chiếu bị lệch.
+2. Docker Desktop đang chạy (cấp ≥ 6 GB RAM), Node.js ≥ 18.
+3. Dựng cụm:
+   ```bash
+   node deploy/cluster.mjs init --rehearsal
+   node deploy/cluster.mjs up all
+   node demo/00-preflight.mjs
+   ```
+   Preflight phải ra **✅ CỤM SẴN SÀNG**. Lần đầu tải image và build mất 5–10 phút.
 
-### Cách nhanh: script setup (làm hộ mục 1 + 2)
+   Ở chế độ 1 laptop, các nút gọi nhau qua `host.docker.internal` (địa chỉ cố định của Docker Desktop), **không phụ thuộc Wi-Fi**: đổi mạng hay mất mạng ở phòng bảo vệ cũng không ảnh hưởng. Nếu `cluster.env` cũ còn ghi IP Wi-Fi, chạy lại `init --rehearsal` rồi `up all --no-build`.
 
-Mỗi máy chạy **một lệnh** trong PowerShell thường, cùng 3 IP, chỉ khác `-Node`:
+### Trước giờ demo 15 phút
+1. Muốn dữ liệu sạch (không còn vé thử): `node deploy/cluster.mjs down all --wipe`, rồi `node deploy/cluster.mjs up all --no-build`, chờ khoảng 1 phút.
+2. `node demo/00-preflight.mjs` → ✅. Nếu báo CSDL chính đang ở máy 2: `node deploy/cluster.mjs failback`, chờ ~30 giây rồi chạy lại preflight.
+3. Hộp thư `http://localhost:8025` → **Delete all** để xoá email thử.
+4. Tắt thông báo Windows, Zalo, Messenger. Cắm sạc.
 
-```powershell
-deploy\windows\setup.cmd -Node 1 -Ip1 192.168.43.11 -Ip2 192.168.43.12 -Ip3 192.168.43.13   # máy 1
-deploy\windows\setup.cmd -Node 3 -Ip1 192.168.43.11 -Ip2 192.168.43.12 -Ip3 192.168.43.13   # Node 3
-deploy\windows\setup.cmd -Node 2 -Ip1 192.168.43.11 -Ip2 192.168.43.12 -Ip3 192.168.43.13   # máy 2
-```
+Slide: `slides/Phan2_Demo_HeThongDatVe.pptx`. Mỗi phần demo có một slide kèm ảnh chụp thật, dùng làm phương án dự phòng nếu demo trực tiếp gặp sự cố. Lời gợi ý nằm trong Notes.
 
-Script làm các bước: kiểm tra Git/Node/Docker (tự mở Docker Desktop nếu chưa chạy), ghi `cluster.env`, kiểm tra IP máy này có đúng vai không, **hỏi quyền Admin một lần (bấm YES)** để mở firewall + đặt mạng Private, kiểm tra thấy các máy kia, kiểm tra cổng bị chiếm, rồi `up` và chờ dịch vụ lên. **Ba máy chạy cùng lúc được:** Node 3 tự đợi máy 1, máy 2 tự đợi máy 1 + Node 3. Lần sau chỉ cần `setup.cmd -Node <số>` (dùng lại IP đã lưu); `-CheckOnly` chỉ kiểm tra; `-Rehearsal` để tập trên 1 laptop.
+### Bố trí màn hình
 
-### Cách làm tay
-
-```powershell
-# Máy 1
-powershell -ExecutionPolicy Bypass -File deploy\windows\open-firewall.ps1 -Node 1
-# Máy 2
-powershell -ExecutionPolicy Bypass -File deploy\windows\open-firewall.ps1 -Node 2
-# Node 3
-powershell -ExecutionPolicy Bypass -File deploy\windows\open-firewall.ps1 -Node 3
-```
-
-## 2. Dựng cụm
-
-**Cả 3 máy:** clone cùng một commit, xem IP Wi-Fi bằng `node deploy/cluster.mjs ip`, rồi chạy **cùng một lệnh** với 3 IP (máy 1, máy 2, Node 3):
-
-```bash
-node deploy/cluster.mjs init 192.168.43.11 192.168.43.12 192.168.43.13
-```
-
-| Bước | Máy | Lệnh | Ghi chú |
-| :--: | :--- | :--- | :--- |
-| 1 | **Máy 1** | `node deploy/cluster.mjs up 1` | Máy 1 chưa phục vụ ngay: chỉ thấy 1/3 nút → chưa đủ quorum, **đúng thiết kế** |
-| 2 | **Node 3** | `node deploy/cluster.mjs up 3` | Đủ 2/3 → máy 1 bắt đầu nhận ghi |
-| 3 | **Máy 2** | `node deploy/cluster.mjs up 2` | Standby tự clone dữ liệu từ máy 1 |
-| 4 | Node 3 | `node deploy/cluster.mjs status` | Cả 2 cụm `primary=<IP1>:550x quorum 3/3` |
-| 5 | Node 3 | `node demo/00-preflight.mjs` | Phải ra **✅ CỤM SẴN SÀNG** (lần đầu có thể phải đợi 1–2 phút) |
-
-### Tập dượt khi chỉ có 1 laptop
-```bash
-node deploy/cluster.mjs init --rehearsal     # cả 3 "máy" dùng IP của laptop này
-node deploy/cluster.mjs up all
-node demo/00-preflight.mjs
-node demo/run.mjs all --auto                  # chạy liền 11 kịch bản (~12 phút)
-```
-Ba node dùng cổng khác nhau nên chạy chung được. Thao tác "tắt Wi-Fi máy 1" được mô phỏng bằng `iptables`. Toàn bộ kịch bản đã được kiểm thử ở chế độ này.
-
-### Đưa Primary về máy 1 (sau kịch bản 05 hoặc 10)
-```bash
-node deploy/cluster.mjs failback     # chạy trên MÁY 1, ~20 giây
-```
-Máy 1 được thăng cấp (timeline mới cao hơn). Máy 2 tự phát hiện, tự hạ cấp và theo máy 1 — không cần xoá dữ liệu.
-
-### Làm lại cụm từ đầu (khi rối)
-`node deploy/cluster.mjs down <số máy> --wipe` trên máy 2 → Node 3 → máy 1, rồi `up` lại theo thứ tự 1 → 3 → 2.
-
----
-
-## 3. Trước giờ bảo vệ 20 phút
-
-1. Cả 3 máy vào hotspot, IP không đổi (`node deploy/cluster.mjs ip`).
-2. Nếu hôm trước đã demo 05/10: chạy `failback` trên máy 1.
-3. Node 3: `node demo/00-preflight.mjs` → ✅.
-4. Node 3 nối máy chiếu: Windows Terminal cỡ chữ 18–20, gõ sẵn `node demo/run.mjs`; trình duyệt mở 2 tab: `http://<IP Node 3>:8090/` (**website đặt vé**) và `http://<IP Node 3>:8090/console.html` (Demo Console). Máy 2 mở `http://<IP máy 2>:3100/console.html` → tab **② Trạng thái cụm** (xoay về phía hội đồng khi demo 05/10).
-5. Máy 1 và máy 2: mở sẵn terminal ở thư mục dự án để gõ lệnh khi script nhắc **👉 TRÊN MÁY …**.
-6. Tắt thông báo Windows, Zalo/Messenger; cắm sạc cả 3 máy.
-7. Slide: `slides/Phan1_LyThuyet_Chuong3_Threads_Virtualization.pptx` và `slides/Phan2_Demo_HeThongDatVe.pptx` (lời thoại ở Notes). Máy trình chiếu cần font **Open Sans**. Nhớ sửa dòng "Thời gian" ở slide bìa.
-
-## 4. Phân vai
-
-| Người | Ngồi máy | Việc |
+| Cửa sổ | Địa chỉ | Vai |
 | :--- | :--- | :--- |
-| Thành viên A | **Node 3** (máy chiếu) | Điều khiển script, nói tổng quan và kết luận từng kịch bản |
-| Thành viên B | **Máy 1** | Gõ lệnh "phá" máy 1 khi được nhắc (`docker stop/kill …`, **tắt Wi-Fi**) |
-| Thành viên C | **Máy 2** | Gõ lệnh trên máy 2 (`--cut/--heal`, `docker stop …`), xoay màn hình tab ② cho hội đồng xem |
+| **A** — trình duyệt thường | `http://localhost:3000/?demo=1` | Khách A, vào thẳng **Máy 1** |
+| **B** — cửa sổ ẩn danh | `http://localhost:3100/?demo=1` | Khách B, vào thẳng **Máy 2** |
+| **C** — tab | `http://localhost:8090/?demo=1` | Cổng web chung (khách thật dùng địa chỉ này) |
+| **D** — tab | `http://localhost:8090/admin` | Trang quản trị rạp. Mã đăng nhập là `ADMIN_TOKEN` trong `deploy/cluster.env` |
+| **E** — tab | `http://localhost:8025` | Hộp thư của khách |
+| **Docker Desktop** | tab *Containers* | Mở sẵn 3 nhóm `node1`, `node2`, `node3` |
 
-Khi script hiện **👉 TRÊN MÁY 1/2**, người ở máy đó gõ đúng lệnh in ra rồi nói "xong"; người ở Node 3 bấm Enter.
+`?demo=1` bật góc **"Phục vụ bởi Máy 1/2"** và dòng dữ kiện trên vé ("Máy nhận đơn · ghi vào CSDL chính ở … · … ms"). Khách thường không thấy các thông tin này; `?demo=0` để tắt.
 
----
+Xếp A và B cạnh nhau; D để ở màn hình thứ hai, hoặc chuyển tab khi cần.
 
-## 5. Kịch bản (~20 phút)
-
-### Mở màn: website đặt vé thật (2 phút)
-
-`http://<IP Node 3>:8090/` là **PTIT Cinema**, một website đặt vé dùng được thật: 4 phim × 8 suất/ngày mở bán 3 ngày tới (suất đã bắt đầu tự ẩn và không bán), sơ đồ ghế 60 chỗ cập nhật trực tiếp (SSE), đặt nhiều ghế, giữ ghế 5 phút + thanh toán mô phỏng, vé có mã QR, trang "Vé của tôi" lấy lại được trên máy khác bằng email + mã vé. Ghi vào cùng hệ thống phân tán mà các kịch bản bên dưới sẽ "phá".
-
-1. Mời hội đồng **dùng điện thoại vào cùng hotspot** và mở địa chỉ trên (hoặc chiếu từ Node 3). Máy chiếu mở `http://<IP Node 3>:8090/?demo=1` để bật **chế độ demo** (hiện máy chủ phục vụ và thông báo kỹ thuật; khách thật không thấy các thông tin này, `?demo=0` để tắt).
-2. Đặt một vé (cần họ tên + email). Ở chế độ demo, chỉ vào góc trên: **"Phục vụ bởi Máy 1/Máy 2"** đổi theo từng lần tải → LB chia tải, người dùng không biết có 2 máy.
-3. Hai người cùng mở một suất và chọn cùng ghế: người bấm sau nhận "ghế vừa có người đặt hoặc đang được giữ". Người bấm trước được **giữ ghế 5 phút** để thanh toán (mô phỏng, có đồng hồ đếm ngược); người khác thấy ghế đó hiện ⏳. Huỷ hoặc hết giờ thì ghế tự trả lại. Sơ đồ ghế của mọi người tự cập nhật sau ≤ 3 s.
-4. Trong kịch bản **05/10**, để website mở: xem phim và sơ đồ ghế **vẫn chạy** (đọc từ Standby), đặt vé báo "đang chuyển sang máy chủ dự phòng" ~20 s rồi đặt lại được, góc trên chuyển sang **Máy 2**.
-
-Câu chốt: *"Đây là người dùng thật. Mọi sự cố tiếp theo, họ chỉ thấy vài giây chờ."*
-
-Vé đặt qua website (suất 101–108) **không bị xoá** khi các kịch bản reset dữ liệu; kịch bản chỉ dùng suất demo riêng (ghế A20).
-
-### Các kịch bản
-
-| # | Đặc trưng | Lệnh (Node 3) | Người khác làm | Chỉ vào | Câu chốt |
-| :--: | :--- | :--- | :--- | :--- | :--- |
-| 01 | **Transparency** | `run.mjs 1` | — | 6 lần gọi một URL: MÁY 1 ↔ MÁY 2 | "Một địa chỉ, phía sau 3 máy, 4 giao thức." |
-| 02 | **Concurrency** | `run.mjs 2` | — | 10 khách (5 mỗi máy) → **1 × 201, 9 × 409**, cả pessimistic & optimistic | "Hai máy, một nơi phân xử: Primary." |
-| 03 | **Fault tolerance + Async** | `run.mjs 3` | Máy 1, 2: `docker stop …` | Máy 2 **tiếp quản** email · hàng đợi giữ 3 thông điệp · RabbitMQ leader chết → **leader mới** · gửi bù 3/3 | "Chết từng phần, không mất email: Raft 2/3." |
-| 04 | **Chống split-brain** | `run.mjs 4` | Máy 2: `node demo/04-split-brain.mjs --cut` | Log: *"witness … considering primary still visible … cancelling failover"* | "Node 3 còn thấy Primary nên phủ quyết: không có 2 Primary." |
-| 05 | **Auto-failover** | `run.mjs 5` | Máy 1: `docker kill pg-inv-node1 pg-book-node1` | Dải ô đỏ ~20 s rồi xanh; tab ② máy 2 đổi PRIMARY; máy 1 bật lại → `pg_rewind: Done!` | "Phát hiện, bỏ phiếu, thăng cấp, định tuyến lại: không ai chạm tay." |
-| 06 | **Replication** | `run.mjs 6` | — | Máy 2 thấy "booked" sau **~10–20 ms** | "Một nơi ghi, bản sao nhận cùng lệnh DEL." |
-| 07 | **No global clock** | `run.mjs 7` | — | Độ lệch đồng hồ máy 2 vs máy 1 ± sai số | "Thứ tự do nhân quả và Primary quyết định." |
-| 10 | **Cô lập máy 1** (tình huống mới) | `run.mjs 10` | Máy 1: **tắt Wi-Fi**, sau đó bật lại | Router máy 1 **1/3 → CHẶN GHI**, máy 2 **2/3 → Primary**; khách qua LB vẫn đặt được; bật Wi-Fi → máy 1 tự về Standby | "Primary sống nhưng bị cô lập vẫn không được ghi — đây là lỗ hổng lần trước đã vá." |
-| 08 | Scalability (bổ sung) | trên **máy 1**: `run.mjs 8` | — | 12 lượt chia **4/4/4**; 200 lượt đọc → 99,5 % trúng cache | Sau đó `run.mjs 8 --reset` |
-| 09 | Circuit breaker (bổ sung) | trên **máy 1**: `run.mjs 9` | — | 504 → **fallback 3 ms** → HALF_OPEN → CLOSED | "Ngắt mạch để không sập dây chuyền." |
-
-**Thứ tự:** 04 trước 05. Kịch bản 10 cần Primary ở máy 1 → chạy `failback` trên máy 1 sau 05 (hoặc làm 10 trước 05).
+### Phân vai
+- **Người 1 (web)**: thao tác cửa sổ A, B, C, E.
+- **Người 2 (Docker)**: bấm Stop/Start trong Docker Desktop và gõ 3 lệnh `failback`, `isolate`, `heal`.
+- **Người 3 (nói)**: dẫn dắt, chỉ vào trang quản trị D, trả lời câu hỏi.
 
 ---
 
-## 6. Số liệu tham chiếu (đo thật, tập dượt 1 laptop)
+## 3. Kịch bản (~18 phút)
 
-| Kịch bản | Kết quả |
+Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy → nói 1–2 câu**. Phần "Nói" chỉ là gợi ý ý chính, đừng đọc thuộc lòng.
+
+### Phần 1 — Một địa chỉ, hai máy phía sau (2 phút)
+**Làm:** ở C, bấm qua lại "Phim đang chiếu" và "Vé của tôi" vài lần.
+**Chỉ:** góc phải trên đổi luân phiên **Máy 1 ↔ Máy 2**.
+**Làm tiếp:** Docker Desktop → **Stop `gateway-node1`**. Ở C tiếp tục bấm, xem phim, chọn ghế.
+**Chỉ:** web vẫn chạy, góc phải chỉ còn **Máy 2**. Trang quản trị D: thẻ Máy 1 có *Web: Không phản hồi*.
+**Nói:** khách chỉ biết một địa chỉ. Bộ cân bằng tải trên Node 3 chia yêu cầu cho 2 máy, máy nào chết thì bỏ qua máy đó.
+**Trả lại:** Start `gateway-node1`.
+
+### Phần 2 — Đặt vé thật, email đến sau (2 phút)
+**Làm:** ở C, chọn suất, chọn 2 ghế, nhập tên và email (ví dụ `an@example.com`) → *Tiếp tục thanh toán* → *Thanh toán*.
+**Chỉ:**
+- Vé có mã QR và dòng dữ kiện: máy nhận đơn, CSDL chính ở máy nào, bao nhiêu ms.
+- Hộp thư E: email có cả 2 vé và QR. Cuối email: *"đơn xử lý bởi Máy X · email gửi bởi dịch vụ thông báo Máy Y"*.
+- Trang quản trị D: dòng mới ở "Bán vé", cột *Máy xử lý*.
+
+**Nói:** trang web trả vé ngay, còn email do một dịch vụ khác gửi qua hàng đợi. Đơn có thể do máy này xử lý mà email lại do máy kia gửi.
+
+### Phần 3 — Hai khách, hai máy, cùng một ghế (3 phút)
+**Làm:** A (Máy 1) và B (Máy 2) mở **cùng một suất**. Cả hai chọn **cùng một ghế**, điền tên và email.
+- Đếm "1-2-3" rồi cùng bấm *Tiếp tục thanh toán*: một người vào trang thanh toán với đồng hồ **05:00**. Người kia nhận *"Ghế … vừa có người đặt hoặc đang được giữ"*.
+- Nếu A bấm trước hẳn: ngay khi A bấm, sơ đồ của B đổi ghế đó thành ⏳ và B nhận thông báo *"Ghế … vừa được người khác đặt — đã bỏ khỏi lựa chọn"*. B không cần tải lại trang.
+
+**Làm tiếp:** người thắng bấm **Huỷ giữ ghế** → ghế trống lại ở cả hai cửa sổ. Rồi A đặt và thanh toán một ghế khác → ghế đó thành ✕ ở cửa sổ B gần như tức thì.
+**Chỉ:** dòng dữ kiện của cả hai đều ghi *"ghi vào CSDL chính ở Máy 1"*.
+**Nói:** hai máy chạy hai bản dịch vụ riêng, nhưng mọi lệnh ghi đều về **một** CSDL chính. Ghế bị khoá ở đó nên không thể bán trùng. Cửa sổ B đang đọc từ bản sao ở Máy 2, và bản sao nhận thay đổi trong vài ms.
+
+### Phần 4 — Dịch vụ email chết, vẫn bán vé, không mất email (3 phút)
+**Làm:** Docker Desktop → **Stop `notification-node1`**. Ở C đặt 1 vé.
+**Chỉ:** email vẫn tới; cuối email ghi *"gửi bởi dịch vụ thông báo Máy 2"*.
+**Làm tiếp:** **Stop `notification-node2`** (giờ không còn dịch vụ email nào). Đặt thêm 2 đơn.
+**Chỉ:**
+- Vé vẫn ra ngay.
+- Hộp thư không có email mới.
+- Trang quản trị, mục *Hàng đợi email*: **email chờ gửi = 2**, **dịch vụ email đang nghe = 0**. Số của RabbitMQ cập nhật chậm khoảng 5 giây.
+
+**Làm tiếp:** Start `notification-node1` và `notification-node2`.
+**Chỉ:** vài giây sau hộp thư nhận đủ 2 email, hàng đợi về 0. Cuối email thấy *đặt lúc* và *gửi lúc* chênh nhau đúng khoảng thời gian dịch vụ tắt.
+**Nói:** đặt vé chỉ ghi sự kiện "đã đặt" vào hàng đợi rồi trả lời khách. Bên gửi email chết cũng không làm hỏng việc bán vé; sự kiện nằm chờ cho tới khi có người nhận.
+
+### Phần 5 — Một nút hàng đợi chết (1 phút)
+**Làm:** trang quản trị: xem hàng đợi có **3/3 bản sao** và leader đang ở máy nào. Docker Desktop → **Stop `rabbitmq-node3`**.
+**Chỉ:** thẻ Node 3 có *RabbitMQ: Dừng*. Nếu Node 3 đang là leader thì leader chuyển sang máy khác sau vài giây. Đặt 1 vé ở C → email vẫn tới.
+**Nói:** mỗi thông điệp được ghi lên đa số trong 3 nút trước khi xác nhận. Còn 2/3 nút là hàng đợi vẫn chạy.
+**Trả lại:** Start `rabbitmq-node3`.
+
+> Dừng `rabbitmq-node3` chứ không dừng `rabbitmq-node1`: dịch vụ của mỗi máy nối vào nút RabbitMQ ngay trên máy đó. Nếu tắt nút của Máy 1 thì email của các đơn do Máy 1 xử lý sẽ chờ (vẫn không mất) tới khi bật lại.
+
+### Phần 6 — CSDL chính sập, Máy 2 tự lên thay (4 phút)
+**Chuẩn bị:** trang quản trị phải ghi Máy 1 **Chính**, Máy 2 **Dự phòng**. B (Máy 2) đang mở một suất chiếu.
+**Làm:** Docker Desktop → chọn **`pg-inv-node1` và `pg-book-node1`** → **Stop**. Ngay sau đó, ở C thử đặt vé.
+**Chỉ:**
+- Trang quản trị: Máy 1 CSDL thành *Không phản hồi*; sau **~17 giây** Máy 2 thành **Chính**.
+- Trong lúc đó, B vẫn xem được sơ đồ ghế (đọc từ bản sao Máy 2). Đặt vé ở C báo hệ thống đang chuyển đổi; khoảng 20–25 giây sau bấm lại thì được.
+- Dòng dữ kiện của vé mới ghi *"ghi vào CSDL chính ở **Máy 2**"*.
+
+**Làm tiếp:** Start lại `pg-inv-node1` và `pg-book-node1`.
+**Chỉ:** sau **~40 giây** trang quản trị ghi Máy 1 **Dự phòng**, không phải "Chính". Không lúc nào có 2 CSDL chính.
+**Nói:** Máy 2 không tự quyết. Nó hỏi Node 3, và chỉ lên thay khi đa số (2/3) cùng thấy máy 1 đã mất. Máy 1 quay lại thì thấy đã có chủ mới nên tự lùi về làm bản sao.
+**Trả lại (Người 2 gõ):** `node deploy/cluster.mjs failback` (~20 giây) để đưa CSDL chính về Máy 1 trước phần 7.
+
+### Phần 7 — Máy 1 bị cắt mạng nhưng vẫn sống (3 phút)
+Tình huống nguy hiểm nhất: máy 1 không chết, chỉ mất liên lạc, nên nó vẫn tưởng mình là chủ.
+
+**Làm (Người 2 gõ):** `node deploy/cluster.mjs isolate`. Lệnh này chặn đường mạng CSDL giữa nhóm Máy 1 và phần còn lại, thay cho việc rút dây mạng.
+**Chỉ (trang quản trị):**
+- Máy 1: *Quyền ghi CSDL: **Chặn ghi · thấy 1/3***, CSDL: ***Bị cô lập · tự coi là chính***.
+- Sau ~17 giây Máy 2 thành **Chính**, *thấy 2/3*.
+- Đặt vé ở C vẫn được sau ~25 giây; vé mới ghi *Máy xử lý: Máy 2*.
+
+**Làm tiếp:** `node deploy/cluster.mjs heal`.
+**Chỉ:** sau ~40 giây Máy 1 thành **Dự phòng**.
+**Nói:** máy chỉ thấy 1 trên 3 nút thì không dám nhận ghi, vì có thể phía bên kia đã bầu chủ mới. Thà dừng bán ở máy đó còn hơn bán trùng.
+**Trả lại:** `node deploy/cluster.mjs failback`.
+
+### Kết thúc (1 phút)
+Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đầy đủ email. Tóm tắt bằng lời: mọi sự cố vừa rồi, khách chỉ thấy vài chục giây chờ và không mất vé hay email nào.
+
+---
+
+## 4. Số liệu đo trên laptop tập dượt
+
+| Tình huống | Đo được |
 | :--- | :--- |
-| 00 | Quorum 3/3 cả 2 cụm; RabbitMQ 3 nút, quorum queue 3 bản sao |
-| 02 | 1 × 201 + 9 × 409, cả 2 chiến lược khoá |
-| 03 | Máy 2 tiếp quản 2/2 email; 3 thông điệp chờ; leader `rabbit-node2` → `rabbit-node3`; gửi bù 3/3 |
-| 04 | 25 s quan sát: máy 2 luôn STANDBY; *"cancelling failover as some nodes can still see the primary"* |
-| 05 | Máy 2 lên Primary sau ~16 s; gián đoạn đặt vé **~22 s**; máy 1 bật lại → `pg_rewind: Done!` → Standby |
-| 10 | Máy 1: quorum **1/3 → chặn ghi**; máy 2: **2/3** → Primary sau ~16 s; khách qua LB gián đoạn ~23 s; nối mạng → máy 1 về Standby sau ~20 s |
-| failback | ~20 s, không mất dữ liệu |
-| 08 / 09 | 4/4/4; 199/200 trúng cache · fallback 3 ms |
+| Stop CSDL chính máy 1 → Máy 2 thành Chính | ~17 s |
+| Đặt vé bị gián đoạn khi failover / khi cô lập máy 1 | ~20–25 s |
+| Bật lại máy 1 / nối mạng → Máy 1 thành Dự phòng | ~38–42 s |
+| Bật lại dịch vụ email → hộp thư nhận email chờ | < 5 s |
+| `failback` | ~20 s |
+| Đặt vé bình thường (giữ ghế + thanh toán) | 60–120 ms mỗi bước |
 
 ---
 
-## 7. Xử lý sự cố
+## 5. Khi có sự cố
 
-| Triệu chứng | Cách xử lý |
+| Triệu chứng | Xử lý |
 | :--- | :--- |
-| Preflight: *Standby máy 2 KHÔNG nhận WAL* | Thường do IP Wi-Fi đổi sau lần chạy trước: chạy lại `up 2` trên máy 2 (Standby tự trỏ về Primary theo IP mới) |
-| Preflight: *quorum chỉ 1/3* | Node 3 chưa `up 3`, hoặc firewall chặn 5503/5504 trên Node 3 |
-| Preflight: *máy 1 = standby, máy 2 = primary* | Vừa demo 05/10 → `node deploy/cluster.mjs failback` trên máy 1 |
-| Preflight: *RabbitMQ chưa đủ 3 nút* | Kiểm tra cổng 4369/25672 trên cả 3 máy (`open-firewall.ps1`); đợi 30 s; `docker restart rabbitmq-nodeX` |
-| Preflight: *quorum queue chưa đủ 3 bản sao* | Đợi 30 s (RabbitMQ tự bổ sung bản sao) rồi chạy lại |
-| `up 1` xong nhưng máy 1 trả 503 | Bình thường khi Node 3 chưa lên (chưa đủ quorum) |
-| Máy 2 kẹt "chờ Primary…" khi `up 2` | Máy 1 chưa lên hoặc cổng 5501/5502 bị chặn: `docker logs pg-inv-node2` |
-| Demo 04 dừng giữa chừng | Trên máy 2: `node demo/04-split-brain.mjs --heal` |
-| Demo 10 (tập dượt) dừng giữa chừng | `node demo/10-co-lap-may1.mjs --heal` |
-| IP đổi | `init` với IP mới trên cả 3 máy → `up` lại theo thứ tự 1 → 3 → 2 |
-| Hỏng hẳn | Trình bày bằng slide: slide demo có số liệu đo thật |
+| Trang quản trị: *Chưa đọc được danh sách vé* | Bình thường trong ~20 s lúc đang chuyển CSDL chính |
+| Trang quản trị ghi Máy 2 là Chính khi chưa tới phần 6 | `node deploy/cluster.mjs failback` |
+| Preflight báo *repmgr chưa đủ primary+standby+witness* ngay sau `failback` | Bình thường: máy 2 cần ~30 giây để đăng ký lại làm dự phòng, chờ rồi chạy lại |
+| Quên `heal` sau phần 7 | `node deploy/cluster.mjs heal` rồi `failback` |
+| Trang quản trị đòi mã | Mở `deploy/cluster.env`, chép giá trị `ADMIN_TOKEN` |
+| Email không tới | Trang quản trị: *dịch vụ email đang nghe* phải ≥ 1 và *Hộp thư: Hoạt động*. Start lại `notification-node*` / `mailpit` |
+| Build báo `Release file … is not valid yet` | Đồng hồ Windows sai → Sync now (mục 2), hoặc dùng `up all --no-build` nếu image đã có |
+| Mọi thứ rối | `down all --wipe` → `up all --no-build` → preflight (khoảng 2 phút) |
 
 ---
 
-## 8. Câu hỏi hội đồng hay hỏi
+## 6. Câu hỏi hay gặp
 
-1. **Lần trước có Node 3 rồi, lần này khác gì?** Lần trước repmgr chỉ quyết định *thăng cấp*. Không có gì ngăn Primary cũ (bị cô lập hoặc vừa bật lại) tiếp tục ghi, nên vẫn có thể có 2 nơi bán vé. Lần này thêm: phiếu đồng thuận, router tự chặn ghi khi mất quorum, Primary cũ tự hạ cấp, và RabbitMQ 3 nút.
-2. **Vì sao cần 3 máy, 2 máy không được sao?** Đa số của 2 là 2: chết 1 máy là mất đa số. Với 2 máy, Standby không phân biệt được "Primary chết" với "đứt cáp". Máy thứ 3 là người phân xử.
-3. **Node 3 chết thì sao?** Máy 1 + máy 2 vẫn là 2/3, mọi thứ chạy bình thường. Chỉ khi chết thêm một máy nữa thì hệ thống dừng ghi để bảo toàn nhất quán.
-4. **Vì sao máy 1 bị cô lập lại tự chặn ghi?** Nó chỉ thấy 1/3 nút nên không thể chắc mình còn là chủ (có thể phía bên kia đã bầu chủ mới). Chọn **C** trong CAP: thà không bán còn hơn bán trùng.
-5. **Primary cũ quay lại xử lý thế nào?** Nó so timeline: Primary mới có timeline cao hơn, vậy nó là chủ cũ → tự dừng → `pg_rewind` (tua bỏ phần ghi lệch) → theo chủ mới. pg-router cũng luôn chọn timeline cao nhất.
-6. **Quorum queue khác hàng đợi thường?** Mỗi thông điệp được ghi lên đa số nút (Raft) trước khi xác nhận. Chết 1 nút không mất thông điệp, leader được bầu lại tự động.
-7. **Vì sao LB được gửi lại POST /booking?** Khi máy đang failover trả 503, LB thử máy kia. Gửi lại không gây bán trùng vì mọi lệnh đặt vé đều khoá ghế trên Primary: tệ nhất nhận 409.
-8. **Có mất vé khi failover không?** Giao dịch đã commit đã được stream sang Standby. Nếu Primary chết trong vài ms trước khi kịp gửi WAL thì giao dịch cuối có thể mất; muốn tuyệt đối thì dùng *synchronous replication* (ghi chậm hơn).
-9. **Đọc ở Standby có bị cũ không?** Có thể trễ vài ms. Vì vậy đặt vé luôn kiểm tra trên Primary. Ngoài ra khi máy 2 mất liên lạc với Redis Master, nó bỏ qua cache và đọc thẳng CSDL để không hiện "vé ma".
-10. **Vì sao bỏ WireGuard?** 3 máy ngồi cùng một Wi-Fi nên không cần VPN; bớt một thành phần dễ hỏng trên Windows. Khi triển khai các máy ở xa nhau thì thêm VPN, kiến trúc không đổi.
-11. **Failover ~20 s có lâu không?** Phần lớn là thời gian chờ chắc chắn Primary chết thật (3 lần ping × 2 s + bỏ phiếu). Rút ngắn được, nhưng càng ngắn càng dễ failover nhầm khi mạng chập chờn.
+1. **Chạy 1 máy thì có phải phân tán không?** Các nhóm container không dùng chung bộ nhớ hay ổ đĩa, chỉ gọi nhau qua IP:cổng. Đem sang 3 máy chỉ cần đổi IP trong `cluster.env`.
+2. **Vì sao cần Node 3?** Với 2 máy, máy dự phòng không phân biệt được "máy chính chết" với "đứt mạng". Máy thứ 3 giúp có đa số 2/3.
+3. **Node 3 chết thì sao?** Máy 1 + Máy 2 vẫn là 2/3, mọi thứ chạy bình thường. Chết thêm một máy nữa thì hệ thống dừng nhận ghi để giữ dữ liệu đúng.
+4. **Có mất vé khi failover không?** Giao dịch đã xác nhận đã được gửi sang bản sao. Nếu máy chính chết đúng trong vài ms trước khi kịp gửi thì giao dịch cuối có thể mất; muốn tuyệt đối thì dùng nhân bản đồng bộ (ghi chậm hơn).
+5. **Bộ cân bằng tải gửi lại yêu cầu đặt vé sang máy kia có gây đặt trùng không?** Không. Mỗi yêu cầu mang một mã riêng (idempotency key), gửi lại thì nhận đúng kết quả cũ. Tệ nhất là nhận "ghế đã có người giữ".
+6. **Email có thể bị gửi 2 lần không?** Hàng đợi bảo đảm "ít nhất một lần". Dịch vụ email nhớ các đơn đã gửi để bỏ qua bản trùng (lưu trong bộ nhớ của từng máy, nên hiếm khi vẫn có thể trùng; bản thật sẽ lưu vào CSDL).
+7. **Failover ~20 giây có lâu không?** Phần lớn là thời gian chờ để chắc chắn máy chính chết thật (ping 3 lần × 2 s, rồi bỏ phiếu). Rút ngắn thì dễ chuyển nhầm khi mạng chập chờn.
+8. **Thanh toán có thật không?** Mô phỏng. Chỗ gắn cổng thanh toán thật nằm ở bước "chốt vé" (`confirmHold` trong booking-service).
 
 ---
 
-## 9. Thay đổi so với plan cũ
+## Phụ lục — chạy trên 3 laptop thật
 
-| Plan cũ | Bản chạy thật | Lý do |
-| :--- | :--- | :--- |
-| Witness trên VPS (10.0.0.3) | Node 3 = laptop thứ 3 cùng Wi-Fi, chạy 2 witness (mỗi cụm CSDL một witness) | Không phụ thuộc Internet; repmgr cần mỗi cụm một witness |
-| WireGuard VPN 10.0.0.0/24 | Mạng LAN (hotspot) | Cùng phòng, không cần VPN |
-| Frontend LB "Virtual IP 10.0.0.1" trên máy 1 | Frontend LB trên Node 3 | Máy 1 chết thì client vẫn vào được |
-| RabbitMQ 2 nút (Leader/Follower) | 3 nút (thêm RabbitMQ #3 trên Node 3), quorum queue | Raft cần đa số; 2 nút chết 1 là mất đa số |
-| inventory máy 2 "Ghi về máy 1" | Ghi về Primary hiện tại qua pg-router | Sau failover vẫn ghi đúng chỗ |
-| Không có fencing | Self-fencing khi mất quorum + tự hạ cấp Primary cũ | Chống split-brain khi Primary bị cô lập hoặc quay lại |
-| Chrony NTP | Đồng hồ Windows mặc định | Chrony chỉ có trên Linux; kịch bản 07 đo chính độ lệch còn lại |
-
-## 10. Demo bổ trợ Chương 3 (tuỳ chọn)
-
-Các script luồng/ảo hoá trong `demo/extra-chuong3/` chạy với `docker-compose.yml` gốc trên 1 máy (`docker compose up -d`, khi cụm đang tắt). Chỉ dùng nếu hội đồng hỏi sâu phần lý thuyết.
+Mỗi máy chạy `deploy\windows\setup.cmd -Node <1|2|3> -Ip1 … -Ip2 … -Ip3 …` (hoặc `cluster.mjs init <IP1> <IP2> <IP3>` rồi `up 1`, `up 3`, `up 2`). Kịch bản giữ nguyên; địa chỉ đổi thành `http://<IP Node 3>:8090`, `http://<IP máy 1>:3000`, `http://<IP máy 2>:3100`, hộp thư `http://<IP Node 3>:8025`. Phần 7 thay `isolate`/`heal` bằng tắt/bật Wi-Fi máy 1.

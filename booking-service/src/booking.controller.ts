@@ -51,6 +51,11 @@ export class BookingController {
     return this.bookingService.lookupTickets(data.email, data.code);
   }
 
+  @GrpcMethod('BookingService', 'ListRecent')
+  async listRecent(data: { limit?: number }) {
+    return this.bookingService.listRecent(data.limit).catch((e) => { throw asUnavailable(e); });
+  }
+
   @GrpcMethod('BookingService', 'GetBooking')
   async getBooking(data: { bookingId: string }) {
     return this.bookingService.getBooking(data.bookingId);

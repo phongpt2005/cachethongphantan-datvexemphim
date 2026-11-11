@@ -96,11 +96,11 @@ Ok "máy 1 = $($ip['1']) · máy 2 = $($ip['2']) · Node 3 = $($ip['3'])"
 
 $localIps = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object IPAddress)
 $me = if ($Rehearsal) { $ip['1'] } else { $ip[$Node] }
-if ($localIps -notcontains $me) {
+if (-not $Rehearsal -and $localIps -notcontains $me) {
   Write-Host '  IP LAN của máy này:'; node deploy/cluster.mjs ip
   Fail "Máy này không có IP $me — sai số máy (-Node) hoặc IP Wi-Fi đã đổi; kiểm tra rồi chạy lại với IP đúng"
 }
-Ok "Máy này đúng là IP $me"
+if ($Rehearsal) { Ok 'Chạy 1 laptop: các nút gọi nhau qua host.docker.internal (không phụ thuộc Wi-Fi)' } else { Ok "Máy này đúng là IP $me" }
 
 # ---------------------------------------------------------------------------------------------
 Step 3 'Mạng Private + firewall'

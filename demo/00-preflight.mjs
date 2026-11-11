@@ -91,7 +91,7 @@ main(async () => {
   ], ['Địa chỉ', 'URL']);
   console.log();
   if (failures === 0) {
-    console.log(c.bold(c.green('  ✅ CỤM SẴN SÀNG. Danh sách kịch bản: node demo/run.mjs')));
+    console.log(c.bold(c.green(`  ✅ CỤM SẴN SÀNG.  Web: ${GATEWAY}/   Quản trị: ${GATEWAY}/admin   Hộp thư: http://${NODES[3].ip}:8025`)));
   } else {
     console.log(c.bold(c.red(`  ❌ Có ${failures} mục lỗi — xem DEMO-GUIDE.md mục "Xử lý sự cố".`)));
     process.exit(1);

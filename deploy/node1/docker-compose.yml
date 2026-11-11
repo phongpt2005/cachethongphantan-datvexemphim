@@ -175,6 +175,9 @@ services:
     environment:
       NODE_ID: node1
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      # Email vé gửi tới hộp thư Mailpit trên Node 3
+      SMTP_HOST: ${NODE3_IP}
+      SMTP_PORT: 1025
     depends_on:
       rabbitmq: { condition: service_healthy }
 
@@ -193,6 +196,10 @@ services:
       BOOKING_HTTP_PORT: 3001
       PG_ROUTER_URL: http://pg-router:8008
       RABBITMQ_MGMT_URL: http://guest:guest@rabbitmq:15672
+      # Trang quản trị /admin hỏi trạng thái cả 3 máy
+      NODE1_IP: ${NODE1_IP}
+      NODE2_IP: ${NODE2_IP}
+      NODE3_IP: ${NODE3_IP}
       # Nghe sự kiện "ghế đã đổi" (Redis pub/sub) để đẩy SSE tới trình duyệt
       REDIS_HOST: redis
       # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị

@@ -9,7 +9,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(GatewayModule);
 
   // Demo Console (trang web điều khiển demo) tại http://localhost:3000/
-  app.useStaticAssets(path.join(__dirname, '..', 'public'));
+  app.useStaticAssets(path.join(__dirname, '..', 'public'), { extensions: ['html'] });
 
   // Enable class-validator global pipe
   app.useGlobalPipes(

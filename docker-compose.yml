@@ -171,9 +171,18 @@ services:
     restart: unless-stopped
     environment:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
     depends_on:
       rabbitmq:
         condition: service_healthy
+
+  # Hộp thư thử nghiệm: nhận mọi email vé, xem tại http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.24
+    container_name: mailpit
+    restart: unless-stopped
+    ports: ["8025:8025", "1025:1025"]
 
   api-gateway:
     build:

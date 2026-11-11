@@ -134,6 +134,7 @@
   .btn.warn { background: var(--warn); color: #1d1206; }
   .countdown { font-size: 22px; font-weight: 800; text-align: center; padding: 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); margin: 6px 0 12px; font-variant-numeric: tabular-nums; }
   .countdown.low { color: var(--warn); border-color: var(--warn); }
+  .facts { font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px dashed var(--line); border-radius: 8px; padding: 7px 11px; margin: -4px 0 12px; }
   .co-list { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; margin: 0 0 12px; font-size: 14px; }
   .co-list dt { color: var(--muted); }
   .co-list dd { margin: 0; text-align: right; }
@@ -801,7 +802,7 @@ async function pay() {
     const done = (r.data.tickets || []).map((t) => ({ bookingId: t.bookingId, showtimeId: cur.id, seatCode: t.seatCode, movieName: st.movieName, showTime: st.showTime, startsAt: st.startsAt || r.data.startsAt, room: st.room, userName: r.data.userName, email, price: t.price, paymentRef: r.data.paymentRef, createdAt: t.createdAt, nodeId: r.data.nodeId }));
     store.add(done);
     closeModal(false);
-    showResult(done, email, r.data.totalPrice, r.data.paymentRef);
+    showResult(done, email, r.data.totalPrice, r.data.paymentRef, r.data);
     clearTimeout(pollTimer);
     await loadSeats(false);
   } else if (r.status === 410) {
@@ -878,11 +879,14 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function showResult(done, email, totalPrice, paymentRef) {
+function showResult(done, email, totalPrice, paymentRef, res = {}) {
   const total = totalPrice || done.reduce((t, x) => t + (x.price || 0), 0);
+  // Chế độ demo: dữ kiện về đường đi của đơn (máy nhận, nơi ghi, thời gian)
+  const facts = DEMO ? `<div class="facts">Máy nhận đơn: <b>${esc(NODE_LABEL[res.nodeId] || res.nodeId || '?')}</b> · ghi vào CSDL chính ở <b>${esc(NODE_LABEL[res.writtenTo] || '?')}</b> · ${res.tookMs ?? '?'} ms</div>` : '';
   openModal(`
     <h2 id="modalTitle"><span style="color:var(--ok)" aria-hidden="true">✓</span> Đặt vé thành công</h2>
     <p class="muted" style="margin-top:-6px">${done.length} vé · đã thanh toán ${money(total)}${paymentRef ? ` (mã giao dịch ${esc(paymentRef)})` : ''}. Email xác nhận sẽ được gửi tới <b>${esc(email)}</b> trong ít phút. Bạn cũng xem lại vé bất cứ lúc nào ở mục “Vé của tôi”.</p>
+    ${facts}
     <div class="tickets">${done.map((t) => ticketHtml(t)).join('')}</div>
     <div style="display:flex;gap:10px;margin-top:6px">
       <button class="btn ghost" onclick="closeModal()">Đặt thêm</button>

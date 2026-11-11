@@ -52,6 +52,10 @@ export class Booking {
   @Column({ type: 'varchar', length: 20, default: 'CONFIRMED' })
   status: string;
 
+  // Máy đã xử lý đơn (node1 | node2) — trang quản trị dùng để xem tải chia thế nào, ai ghi lúc failover
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  node: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 }

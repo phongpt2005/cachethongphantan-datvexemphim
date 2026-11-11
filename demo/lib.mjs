@@ -17,14 +17,17 @@ function readClusterEnv() {
 }
 export const ENV = readClusterEnv();
 export const REHEARSAL = !!ENV && ENV.NODE1_IP === ENV.NODE2_IP && ENV.NODE2_IP === ENV.NODE3_IP;
-export const NODES = ENV ? {
-  1: { id: 1, label: 'MÁY 1', ip: ENV.NODE1_IP, gw: `http://${ENV.NODE1_IP}:3000`, router: `http://${ENV.NODE1_IP}:8008/status`, pgInv: `${ENV.NODE1_IP}:5501`, pgBook: `${ENV.NODE1_IP}:5502`, rabbitUi: `http://${ENV.NODE1_IP}:15674` },
-  2: { id: 2, label: 'MÁY 2', ip: ENV.NODE2_IP, gw: `http://${ENV.NODE2_IP}:3100`, router: `http://${ENV.NODE2_IP}:8018/status`, pgInv: `${ENV.NODE2_IP}:5511`, pgBook: `${ENV.NODE2_IP}:5512`, rabbitUi: `http://${ENV.NODE2_IP}:15684` },
-  3: { id: 3, label: 'NODE 3', ip: ENV.NODE3_IP, lb: `http://${ENV.NODE3_IP}:8090`, witnessInv: `${ENV.NODE3_IP}:5503`, witnessBook: `${ENV.NODE3_IP}:5504`, rabbitUi: `http://${ENV.NODE3_IP}:15694` },
+// Chạy 1 laptop: container dùng host.docker.internal, còn script chạy trên laptop gọi localhost
+const H = (ip) => (ip === 'host.docker.internal' ? 'localhost' : ip);
+const E = ENV && { ...ENV, NODE1_IP: H(ENV.NODE1_IP), NODE2_IP: H(ENV.NODE2_IP), NODE3_IP: H(ENV.NODE3_IP) };
+export const NODES = E ? {
+  1: { id: 1, label: 'MÁY 1', ip: E.NODE1_IP, gw: `http://${E.NODE1_IP}:3000`, router: `http://${E.NODE1_IP}:8008/status`, pgInv: `${E.NODE1_IP}:5501`, pgBook: `${E.NODE1_IP}:5502`, rabbitUi: `http://${E.NODE1_IP}:15674` },
+  2: { id: 2, label: 'MÁY 2', ip: E.NODE2_IP, gw: `http://${E.NODE2_IP}:3100`, router: `http://${E.NODE2_IP}:8018/status`, pgInv: `${E.NODE2_IP}:5511`, pgBook: `${E.NODE2_IP}:5512`, rabbitUi: `http://${E.NODE2_IP}:15684` },
+  3: { id: 3, label: 'NODE 3', ip: E.NODE3_IP, lb: `http://${E.NODE3_IP}:8090`, witnessInv: `${E.NODE3_IP}:5503`, witnessBook: `${E.NODE3_IP}:5504`, rabbitUi: `http://${E.NODE3_IP}:15694` },
 } : null;
 // Điểm vào duy nhất của client: Frontend LB trên Node 3 (hoặc gateway đơn lẻ khi chạy docker-compose gốc)
 const EXTRA = /extra-chuong3/.test(process.argv[1] || '');
-export const GATEWAY = process.env.GATEWAY_URL || (ENV && !EXTRA ? `http://${ENV.NODE3_IP}:8090` : 'http://localhost:3000');
+export const GATEWAY = process.env.GATEWAY_URL || (ENV && !EXTRA ? `http://${E.NODE3_IP}:8090` : 'http://localhost:3000');
 // Khoá cho /dev/* và /lab/* (header X-Admin-Token): cụm 3 máy lấy từ cluster.env, docker-compose gốc dùng 'dev-admin'
 const clusterToken = () => ENV.ADMIN_TOKEN || crypto.createHash('sha256').update(`ptit-cinema|${ENV.NODE1_IP}|${ENV.NODE2_IP}|${ENV.NODE3_IP}`).digest('hex').slice(0, 32);
 export const ADMIN_TOKEN = process.env.ADMIN_TOKEN || (ENV && !EXTRA ? clusterToken() : 'dev-admin');
