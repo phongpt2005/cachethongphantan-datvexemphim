@@ -6,8 +6,8 @@
 //   node deploy/cluster.mjs down 1|2|3|all [--wipe]              dừng node (--wipe: xoá sạch dữ liệu để làm lại từ đầu)
 //   node deploy/cluster.mjs status                              trạng thái cả cụm nhìn từ máy này
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
-//   node deploy/cluster.mjs isolate | heal                      (tập dượt 1 máy) cắt / nối lại mạng của máy 1
-import { spawnSync } from 'node:child_process';
+//   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
+import { spawnSync, execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -128,31 +128,69 @@ if (cmd === 'ip') {
   console.log('Máy 2 chưa về Standby sau 2 phút — kiểm tra: node deploy/cluster.mjs status');
   process.exit(1);
 } else if (cmd === 'isolate' || cmd === 'heal') {
-  // Cô lập máy 1 khỏi máy 2 và Node 3 (như rút mạng máy 1), rồi nối lại.
+  // Cô lập máy 1 khỏi máy 2 và Node 3 (như rút dây mạng máy 1), rồi nối lại.
   // Trên 1 laptop: chặn các cổng CSDL giữa nhóm container máy 1 và phần còn lại bằng iptables.
   // Web, Redis, RabbitMQ không bị chặn — chỉ đường CSDL, nơi quyết định "ai là chủ".
+  //   isolate            cắt mạng, giữ cắt (gắn lại luật nếu container khởi động lại) tới khi bấm Enter -> tự nối lại
+  //   isolate --seconds=N  như trên nhưng tự nối lại sau N giây
+  //   heal               nối lại (dùng khi lệnh isolate bị tắt ngang)
   const env = readEnv();
   if (!rehearsal(env)) {
     console.log(cmd === 'isolate' ? 'Chạy thật trên 3 máy: tắt Wi-Fi của máy 1.' : 'Chạy thật trên 3 máy: bật lại Wi-Fi của máy 1.');
     process.exit(0);
   }
   const ip = env.NODE1_IP;
-  const rules = [
+  const RULES = [
     // máy 1 không tới được máy 2 / Node 3
     [['pg-inv-node1', 'pg-book-node1', 'pg-router-node1'], [5511, 5512, 5503, 5504]],
     // máy 2 / Node 3 không tới được máy 1
     [['pg-inv-node2', 'pg-book-node2', 'pg-router-node2', 'pg-inv-witness', 'pg-book-witness'], [5501, 5502]],
   ];
-  for (const [cts, ports] of rules) {
-    for (const ct of cts) {
-      const script = cmd === 'isolate'
-        ? ports.map((p) => `iptables -A OUTPUT -p tcp -d ${ip} --dport ${p} -j DROP`).join(' && ')
-        : 'iptables -F OUTPUT';
-      const r = spawnSync('docker', ['exec', ct, 'sh', '-c', script], { encoding: 'utf8' });
-      if (r.status !== 0) console.log(`  ${ct}: ${(r.stderr || '').trim() || 'lỗi'}`);
-    }
+  // Chạy song song, không chặn tiến trình (mỗi lệnh docker exec trên Windows mất ~1 s)
+  const exec = (ct, script) => new Promise((done) => execFile('docker', ['exec', ct, 'sh', '-c', script], () => done()));
+  const cut = () => Promise.all(RULES.flatMap(([cts, ports]) => cts.map((ct) =>
+    // -C: luật đã có thì thôi -> chạy lại bao nhiêu lần cũng được (container vừa khởi động lại thì gắn lại ngay)
+    exec(ct, ports.map((p) => { const rule = `OUTPUT -p tcp -d ${ip} --dport ${p} -j DROP`; return `(iptables -C ${rule} 2>/dev/null || iptables -A ${rule})`; }).join(' && ')))));
+  const heal = async () => {
+    await Promise.all(RULES.flatMap(([cts]) => cts.map((ct) => exec(ct, 'iptables -F OUTPUT'))));
+    console.log('\nĐã nối lại mạng máy 1. Khoảng 40 giây sau máy 1 tự về "Dự phòng"; sau đó chạy: node deploy/cluster.mjs failback');
+  };
+  if (cmd === 'heal') { await heal(); process.exit(0); }
+
+  // Kịch bản chỉ có ý nghĩa khi máy 1 đang giữ CSDL chính
+  const before = await getJson(`http://${local(env.NODE1_IP)}:8008/status`);
+  const m1Primary = before.routes?.every((r) => r.backends[0]?.state === 'primary' && r.primary === r.backends[0].addr);
+  if (!m1Primary && !args.includes('--force')) {
+    console.log('CSDL chính hiện KHÔNG ở máy 1 -> cắt mạng máy 1 sẽ không thấy gì.');
+    console.log('Chạy trước: node deploy/cluster.mjs failback   (chờ ~30 giây), rồi chạy lại isolate.');
+    process.exit(1);
   }
-  console.log(cmd === 'isolate' ? 'Đã cắt mạng máy 1 (máy 1 không thấy máy 2 và Node 3).' : 'Đã nối lại mạng máy 1.');
+  await cut();
+  console.log('Đã cắt mạng máy 1 (máy 1 không thấy máy 2 và Node 3).');
+  const secs = Number(args.find((a) => a.startsWith('--seconds='))?.split('=')[1] || 0);
+  const t0 = Date.now();
+  let done = false;
+  const finish = async () => { if (done) return; done = true; await heal(); process.exit(0); };
+  process.on('SIGINT', finish);
+  if (process.stdin.isTTY) {
+    console.log('Đang giữ máy 1 bị cô lập. Bấm Enter để NỐI LẠI mạng.\n');
+    process.stdin.setEncoding('utf8');
+    process.stdin.once('data', finish);
+  } else if (!secs) {
+    console.log('(không có bàn phím) Nối lại bằng: node deploy/cluster.mjs heal');
+    process.exit(0);
+  }
+  const role = (rs, i) => (rs.routes ? rs.routes.map((r) => r.backends[i]?.state).join('/') : '?');
+  const tick = async () => {
+    if (done) return;
+    const [, r1, r2] = await Promise.all([cut(),getJson(`http://${local(env.NODE1_IP)}:8008/status`), getJson(`http://${local(env.NODE2_IP)}:8018/status`)]);
+    const q1 = r1.routes?.[0]?.quorum;
+    const line = `  ${String(Math.round((Date.now() - t0) / 1000)).padStart(3)} s · máy 1: CSDL ${role(r1, 0)}, ${q1 ? (q1.ok ? 'được ghi' : 'CHẶN GHI') + ` (thấy ${q1.visible}/${q1.total})` : '?'} · máy 2: CSDL ${role(r2, 1)}`;
+    process.stdout.write('\r' + line.padEnd(100));
+    if (secs && Date.now() - t0 >= secs * 1000) return finish();
+    setTimeout(tick, 1500);
+  };
+  tick();
 } else if (cmd === 'status') {
   const env = readEnv();
   const targets = [

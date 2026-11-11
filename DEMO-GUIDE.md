@@ -58,7 +58,7 @@ Xếp A và B cạnh nhau; D để ở màn hình thứ hai, hoặc chuyển tab
 
 ### Phân vai
 - **Người 1 (web)**: thao tác cửa sổ A, B, C, E.
-- **Người 2 (Docker)**: bấm Stop/Start trong Docker Desktop và gõ 3 lệnh `failback`, `isolate`, `heal`.
+- **Người 2 (Docker)**: bấm Stop/Start trong Docker Desktop và gõ 2 lệnh `failback`, `isolate` (Enter để nối lại).
 - **Người 3 (nói)**: dẫn dắt, chỉ vào trang quản trị D, trả lời câu hỏi.
 
 ---
@@ -84,14 +84,16 @@ Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy
 
 **Nói:** trang web trả vé ngay, còn email do một dịch vụ khác gửi qua hàng đợi. Đơn có thể do máy này xử lý mà email lại do máy kia gửi.
 
-### Phần 3 — Hai khách, hai máy, cùng một ghế (3 phút)
-**Làm:** A (Máy 1) và B (Máy 2) mở **cùng một suất**. Cả hai chọn **cùng một ghế**, điền tên và email.
-- Đếm "1-2-3" rồi cùng bấm *Tiếp tục thanh toán*: một người vào trang thanh toán với đồng hồ **05:00**. Người kia nhận *"Ghế … vừa có người đặt hoặc đang được giữ"*.
-- Nếu A bấm trước hẳn: ngay khi A bấm, sơ đồ của B đổi ghế đó thành ⏳ và B nhận thông báo *"Ghế … vừa được người khác đặt — đã bỏ khỏi lựa chọn"*. B không cần tải lại trang.
+### Phần 3 — Hai khách, hai máy, cùng một ghế, cùng một lúc (3 phút)
+**Làm:** A (Máy 1) và B (Máy 2) mở **cùng một suất**, chọn **cùng một ghế**, điền tên và email. Cả hai bấm **⏱ Đặt cùng lúc với người khác** (nút chỉ có ở `?demo=1`; bấm cách nhau vài giây cũng được). Nút hiện *"Sẽ gửi lúc 22:49:00 · còn 6 s"*: trình duyệt đo giờ máy chủ (thuật toán Cristian) và gửi yêu cầu giữ ghế đúng mốc giây chẵn chục.
+**Chỉ:**
+- Hai bên đều có dòng *"Gửi lúc 22:49:00.014 … qua Máy 2"* và *"Gửi lúc 22:49:00.015 … qua Máy 1"*: hai yêu cầu cách nhau **~1 ms**.
+- Một bên vào trang thanh toán (HTTP 201, đồng hồ giữ ghế 05:00). Bên kia nhận *"Ghế … vừa có người đặt hoặc đang được giữ"* (HTTP 409).
 
-**Làm tiếp:** người thắng bấm **Huỷ giữ ghế** → ghế trống lại ở cả hai cửa sổ. Rồi A đặt và thanh toán một ghế khác → ghế đó thành ✕ ở cửa sổ B gần như tức thì.
-**Chỉ:** dòng dữ kiện của cả hai đều ghi *"ghi vào CSDL chính ở Máy 1"*.
-**Nói:** hai máy chạy hai bản dịch vụ riêng, nhưng mọi lệnh ghi đều về **một** CSDL chính. Ghế bị khoá ở đó nên không thể bán trùng. Cửa sổ B đang đọc từ bản sao ở Máy 2, và bản sao nhận thay đổi trong vài ms.
+**Làm tiếp:** người thắng bấm **Huỷ giữ ghế** → ghế trống lại ở cả hai cửa sổ ngay. Rồi A đặt và thanh toán một ghế khác → ghế đó thành ✕ ở cửa sổ B gần như tức thì.
+**Nói:** bấm tay thì luôn lệch vài trăm ms, nên nhóm hẹn giờ để hai yêu cầu thật sự tới cùng lúc. Hai máy chạy hai bản dịch vụ riêng, nhưng mọi lệnh ghi đều về **một** CSDL chính và ghế bị khoá ở đó; ai được là do CSDL quyết định, không do đồng hồ máy nào. Cửa sổ B đang đọc từ bản sao ở Máy 2, và bản sao nhận thay đổi trong vài ms.
+
+> Không có tài khoản đăng nhập: khách đặt vé bằng tên + email (như mua vé không cần đăng ký). "Hai người" là hai cửa sổ trình duyệt riêng (A thường, B ẩn danh) hoặc hai điện thoại.
 
 ### Phần 4 — Dịch vụ email chết, vẫn bán vé, không mất email (3 phút)
 **Làm:** Docker Desktop → **Stop `notification-node1`**. Ở C đặt 1 vé.
@@ -130,13 +132,14 @@ Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy
 ### Phần 7 — Máy 1 bị cắt mạng nhưng vẫn sống (3 phút)
 Tình huống nguy hiểm nhất: máy 1 không chết, chỉ mất liên lạc, nên nó vẫn tưởng mình là chủ.
 
-**Làm (Người 2 gõ):** `node deploy/cluster.mjs isolate`. Lệnh này chặn đường mạng CSDL giữa nhóm Máy 1 và phần còn lại, thay cho việc rút dây mạng.
+**Điều kiện:** trang quản trị ghi Máy 1 **Chính**. Nếu vừa làm phần 6 thì phải `failback` và chờ ~30 giây trước. Lệnh `isolate` tự kiểm tra và từ chối chạy nếu CSDL chính không ở máy 1.
+**Làm (Người 2 gõ, để cửa sổ terminal mở):** `node deploy/cluster.mjs isolate`. Lệnh chặn đường mạng CSDL giữa nhóm Máy 1 và phần còn lại (thay cho rút dây mạng), **giữ chặn liên tục** (container nào khởi động lại thì gắn lại ngay), và in trạng thái mỗi 1–2 giây.
 **Chỉ (trang quản trị):**
-- Máy 1: *Quyền ghi CSDL: **Chặn ghi · thấy 1/3***, CSDL: ***Bị cô lập · tự coi là chính***.
+- Máy 1: *Quyền ghi CSDL: **Chặn ghi · thấy 1/3***, CSDL: ***Bị cô lập · tự coi là chính*** (ngay sau vài giây).
 - Sau ~17 giây Máy 2 thành **Chính**, *thấy 2/3*.
 - Đặt vé ở C vẫn được sau ~25 giây; vé mới ghi *Máy xử lý: Máy 2*.
 
-**Làm tiếp:** `node deploy/cluster.mjs heal`.
+**Làm tiếp:** bấm **Enter** trong cửa sổ terminal đó → mạng nối lại.
 **Chỉ:** sau ~40 giây Máy 1 thành **Dự phòng**.
 **Nói:** máy chỉ thấy 1 trên 3 nút thì không dám nhận ghi, vì có thể phía bên kia đã bầu chủ mới. Thà dừng bán ở máy đó còn hơn bán trùng.
 **Trả lại:** `node deploy/cluster.mjs failback`.
@@ -166,7 +169,8 @@ Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đ�
 | Trang quản trị: *Chưa đọc được danh sách vé* | Bình thường trong ~20 s lúc đang chuyển CSDL chính |
 | Trang quản trị ghi Máy 2 là Chính khi chưa tới phần 6 | `node deploy/cluster.mjs failback` |
 | Preflight báo *repmgr chưa đủ primary+standby+witness* ngay sau `failback` | Bình thường: máy 2 cần ~30 giây để đăng ký lại làm dự phòng, chờ rồi chạy lại |
-| Quên `heal` sau phần 7 | `node deploy/cluster.mjs heal` rồi `failback` |
+| Lỡ tắt cửa sổ `isolate` (chưa bấm Enter) | `node deploy/cluster.mjs heal`, chờ máy 1 về Dự phòng rồi `failback` |
+| `isolate` báo *CSDL chính hiện KHÔNG ở máy 1* | `failback`, chờ ~30 s, chạy lại `isolate` |
 | Trang quản trị đòi mã | Mở `deploy/cluster.env`, chép giá trị `ADMIN_TOKEN` |
 | Email không tới | Trang quản trị: *dịch vụ email đang nghe* phải ≥ 1 và *Hộp thư: Hoạt động*. Start lại `notification-node*` / `mailpit` |
 | Build báo `Release file … is not valid yet` | Đồng hồ Windows sai → Sync now (mục 2), hoặc dùng `up all --no-build` nếu image đã có |

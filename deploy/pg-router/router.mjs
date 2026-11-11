@@ -17,6 +17,10 @@ import pg from 'pg';
 
 const PASSWORD = process.env.PGPASSWORD || 'postgres';
 const INTERVAL_MS = Number(process.env.CHECK_INTERVAL_MS || 1000);
+// Một lần hỏi chậm (máy đang bận) không có nghĩa là nút đã chết: chỉ đánh dấu "down" sau FAILS lần lỗi liên tiếp.
+// Không có ngưỡng này router sẽ cắt kết nối ghi mỗi khi một lần hỏi bị trễ.
+const FAILS = Number(process.env.PROBE_FAILS || 2);
+const TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS || 1500);
 const NAMES = Object.fromEntries((process.env.ROUTE_NAMES || '5432=inventory,5433=booking').split(',').map((x) => x.split('=')));
 
 const node = (hp) => ({ addr: hp, host: hp.split(':')[0], port: Number(hp.split(':')[1]), state: 'unknown', timeline: null });
@@ -40,7 +44,7 @@ const routes = (process.env.ROUTES || '').split(';').filter(Boolean).map((spec) 
 const log = (...a) => console.log(`[pg-router] [${new Date().toISOString()}]`, ...a);
 
 const client = (n, database = 'postgres') =>
-  new pg.Client({ host: n.host, port: n.port, user: 'postgres', password: PASSWORD, database, connectionTimeoutMillis: 800, query_timeout: 800 });
+  new pg.Client({ host: n.host, port: n.port, user: 'postgres', password: PASSWORD, database, connectionTimeoutMillis: TIMEOUT_MS, query_timeout: TIMEOUT_MS });
 
 async function probe(b) {
   const c = client(b);
@@ -56,10 +60,14 @@ async function probe(b) {
     b.state = rows[0].standby ? 'standby' : 'primary';
     b.timeline = rows[0].timeline;
     b.streaming = rows[0].streaming;
+    b.fails = 0;
   } catch {
-    b.state = 'down';
-    b.timeline = null;
-    b.streaming = null;
+    b.fails = (b.fails || 0) + 1;
+    if (b.fails >= FAILS || b.state === 'unknown') {
+      b.state = 'down';
+      b.timeline = null;
+      b.streaming = null;
+    }
   } finally {
     c.end().catch(() => {});
   }
@@ -71,8 +79,10 @@ async function probeWitness(w) {
     await c.connect();
     await c.query('SELECT 1');
     w.state = 'witness';
+    w.fails = 0;
   } catch {
-    w.state = 'down';
+    w.fails = (w.fails || 0) + 1;
+    if (w.fails >= FAILS || w.state === 'unknown') w.state = 'down';
   } finally {
     c.end().catch(() => {});
   }

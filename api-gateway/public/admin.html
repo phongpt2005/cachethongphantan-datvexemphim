@@ -139,7 +139,23 @@ function writePill(w) {
   return w.ok ? pill('p-ok', `Được ghi · thấy ${w.visible}/${w.total}`) : pill('p-bad', `Chặn ghi · thấy ${w.visible}/${w.total}`);
 }
 
-function renderStatus(s) {
+// Chống nháy: một mục chỉ chuyển sang "xấu" khi 2 lần cập nhật liên tiếp (~4 s) đều xấu.
+// Một lần hỏi bị trễ vì laptop đang bận không làm thẻ đổi màu.
+let prevRaw = null;
+const BAD = (v) => v === false || v === 'down' || v == null;
+function steady(cur, prev) {
+  if (prev == null || typeof cur !== 'object' || cur === null) return BAD(cur) && !BAD(prev) && prev !== undefined ? prev : cur;
+  const out = Array.isArray(cur) ? [...cur] : { ...cur };
+  for (const k of Object.keys(cur)) {
+    if (k === 'write' || k === 'self' || k === 'queue' || k === 'links' || k === 'at' || k === 'servedBy') continue;
+    out[k] = steady(cur[k], prev[k]);
+  }
+  return out;
+}
+function renderStatus(raw) {
+  // Chỉ làm mượt web/RabbitMQ/hộp thư; vai trò CSDL lấy nguyên từ pg-router (đã có ngưỡng 2 lần lỗi), tránh hiện 2 "Chính" cùng lúc
+  const s = prevRaw ? { ...raw, machines: steady(raw.machines, prevRaw.machines) } : raw;
+  prevRaw = raw;
   $('served').textContent = `Trang này do ${LABEL[s.servedBy] || s.servedBy} phục vụ`;
   $('statusAt').textContent = `cập nhật ${time(s.at)}`;
   const fix = (u) => u.replace('//host.docker.internal:', `//${location.hostname}:`);

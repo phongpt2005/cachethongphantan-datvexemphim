@@ -559,6 +559,7 @@ function renderBooking() {
         <input id="email" type="email" maxlength="254" placeholder="ban@example.com" autocomplete="email" inputmode="email" value="${esc(profile.email)}" aria-describedby="emailErr">
         <div class="field-err" id="emailErr" aria-live="polite"></div>
         <button class="btn" id="bookBtn" disabled>Chọn ghế để đặt vé</button>
+        ${DEMO ? '<button class="btn ghost" id="syncBtn" style="margin-top:8px" disabled>⏱ Đặt cùng lúc với người khác</button>' : ''}
         <div class="msg" id="msg" role="alert"></div>
         <div class="hint">Tối đa ${MAX_SEATS} ghế mỗi lần. Ghế được giữ cho bạn 5 phút để thanh toán (được giữ hết hoặc không ghế nào). Sau khi thanh toán, vé được gửi tới email trên.</div>
       </aside>
@@ -569,7 +570,8 @@ function renderBooking() {
     const v = $('email').value.trim();
     if (v && !EMAIL_RE.test(v)) { $('email').setAttribute('aria-invalid', 'true'); $('emailErr').textContent = 'Email chưa đúng định dạng'; }
   });
-  $('bookBtn').addEventListener('click', book);
+  $('bookBtn').addEventListener('click', () => book());
+  if ($('syncBtn')) $('syncBtn').addEventListener('click', syncBook);
   // Một trình nghe cho cả sơ đồ (ghế được vẽ lại khi cập nhật trực tiếp)
   $('seats').addEventListener('click', (e) => { const b = e.target.closest('.seat'); if (b && !b.disabled) toggleSeat(b.dataset.code); });
   renderSeats();
@@ -642,6 +644,10 @@ function updateSummary() {
     : !EMAIL_RE.test(email) ? 'Nhập email để nhận vé'
     : cur.orphanAck ? `Vẫn tiếp tục · ${codes.length} vé · ${money(sum)}`
     : `Tiếp tục thanh toán · ${money(sum)}`;
+  if ($('syncBtn') && !syncTimer) {
+    $('syncBtn').disabled = btn.disabled;
+    $('syncBtn').textContent = '⏱ Đặt cùng lúc với người khác';
+  }
 }
 
 function showMsg(kind, html) {
@@ -649,7 +655,7 @@ function showMsg(kind, html) {
   $('msg').innerHTML = html;
 }
 
-async function book() {
+async function book(opts = {}) {
   const userName = $('name').value.trim(), email = $('email').value.trim();
   const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
   if (!userName || !EMAIL_RE.test(email) || !codes.length || cur.busy) return;
@@ -674,14 +680,18 @@ async function book() {
   const requestId = cur.pendingRequest?.key === key ? cur.pendingRequest.id : newRequestId();
   cur.pendingRequest = { key, id: requestId };
   const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, email, requestId });
+  const sentAt = Date.now() + (clockOffset || 0); // giờ máy chủ lúc gửi (ước lượng)
   let r = await api('/holds', { method: 'POST', body });
   for (let i = 0; i < 2 && (r.status >= 500 || r.status === 0); i++) {
     await new Promise((ok) => setTimeout(ok, 2500));
     r = await api('/holds', { method: 'POST', body });
   }
   cur.busy = false;
+  // Đặt cùng lúc (chế độ demo): ghi lại giờ gửi chính xác và kết quả để hai bên so với nhau
+  const facts = opts.sync ? `<div class="facts">Gửi lúc <b>${esc(clockText(sentAt))}</b> (giờ máy chủ) qua <b>${esc($('srvNode').textContent)}</b> · trả lời sau ${r.ms ?? '?'} ms · HTTP ${r.status}</div>` : '';
   if (r.status === 201 && r.data?.holdId && r.data.status === 'HELD') {
     openCheckout(r.data, email);
+    if (facts) $('countdown')?.insertAdjacentHTML('afterend', facts);
   } else if (r.status === 201 && r.data?.status === 'CONFIRMED') {
     cur.pendingRequest = null; // đơn này đã thanh toán xong ở lần trước
     showMsg('ok', 'Đơn này đã được thanh toán trước đó — xem vé ở mục “Vé của tôi”.');
@@ -689,7 +699,7 @@ async function book() {
     cur.pendingRequest = null;
     const taken = codes.filter((c) => new RegExp(`\\b${c}\\b`).test(serverMsg(r.data)));
     taken.forEach((c) => cur.selected.delete(c));
-    showMsg('err', `${taken.length ? `Ghế <b>${taken.map(esc).join(', ')}</b> vừa có người đặt hoặc đang được giữ.` : 'Một số ghế vừa có người đặt.'} Chưa có ghế nào bị giữ — vui lòng chọn lại.`);
+    showMsg('err', `${taken.length ? `Ghế <b>${taken.map(esc).join(', ')}</b> vừa có người đặt hoặc đang được giữ.` : 'Một số ghế vừa có người đặt.'} Chưa có ghế nào bị giữ — vui lòng chọn lại.${facts}`);
   } else if (r.status >= 500 || r.status === 0) {
     showMsg('err', 'Hệ thống đang bận nên chưa giữ được ghế. Lựa chọn của bạn vẫn còn trên trang — bấm lại sau vài giây (sẽ không bị giữ trùng).');
   } else if (r.status === 429) {
@@ -703,6 +713,46 @@ async function book() {
   }
   clearTimeout(pollTimer);
   await loadSeats(false);
+}
+
+// Chế độ demo — "Đặt cùng lúc": hai người ở hai máy cùng bấm nút này; mỗi trình duyệt đo giờ máy chủ
+// (thuật toán Cristian, lấy lần đo có RTT nhỏ nhất) rồi gửi yêu cầu giữ ghế đúng mốc giây chẵn chục (…:10, …:20).
+// Hai yêu cầu tới hệ thống chỉ cách nhau vài ms — CSDL chính quyết định ai thắng.
+let clockOffset = null, syncTimer = null;
+const clockText = (ms) => `${new Date(ms).toLocaleTimeString('vi-VN', { ...VN_TZ, hour12: false })}.${String(Math.floor(ms) % 1000).padStart(3, '0')}`;
+async function measureOffset() {
+  let best = null;
+  for (let i = 0; i < 4; i++) {
+    const t0 = Date.now();
+    const d = await fetch('/health', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+    const t1 = Date.now();
+    if (!d?.timestamp) continue;
+    const off = new Date(d.timestamp).getTime() - (t0 + t1) / 2;
+    if (!best || t1 - t0 < best.rtt) best = { off, rtt: t1 - t0 };
+  }
+  return best ? best.off : 0;
+}
+async function syncBook() {
+  if (syncTimer) { // bấm lần nữa = huỷ hẹn giờ
+    clearTimeout(syncTimer.t); clearInterval(syncTimer.i); syncTimer = null; updateSummary(); return;
+  }
+  if ($('bookBtn').disabled) return;
+  const btn = $('syncBtn');
+  btn.textContent = 'Đang đo giờ máy chủ…';
+  clockOffset = await measureOffset();
+  const fireServer = Math.ceil((Date.now() + clockOffset + 4000) / 10000) * 10000; // mốc 10 giây: hai người bấm cách nhau vài giây vẫn cùng một mốc
+  const fireLocal = fireServer - clockOffset;
+  const label = clockText(fireServer).slice(0, 8);
+  const tick = () => { btn.textContent = `Sẽ gửi lúc ${label} · còn ${Math.max(0, Math.ceil((fireLocal - Date.now()) / 1000))} s · bấm để huỷ`; };
+  tick();
+  syncTimer = {
+    i: setInterval(tick, 200),
+    t: setTimeout(async () => {
+      clearInterval(syncTimer.i); syncTimer = null;
+      cur.orphanAck = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b })).join(','); // không dừng lại vì cảnh báo ghế lẻ
+      await book({ sync: true });
+    }, Math.max(0, fireLocal - Date.now())),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
