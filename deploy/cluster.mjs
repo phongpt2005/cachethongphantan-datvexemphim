@@ -6,6 +6,7 @@
 //   node deploy/cluster.mjs down 1|2|3|all [--wipe]              dừng node (--wipe: xoá sạch dữ liệu để làm lại từ đầu)
 //   node deploy/cluster.mjs status                              trạng thái cả cụm nhìn từ máy này
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
+//   node deploy/cluster.mjs scale <N> [1|2|all]                 chạy N bản booking-service (1 laptop: mặc định cả 2 máy)
 //   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
 import { spawnSync, execFile } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -191,6 +192,15 @@ if (cmd === 'ip') {
     setTimeout(tick, 1500);
   };
   tick();
+} else if (cmd === 'scale') {
+  // Mở rộng ngang booking-service: Nginx booking-lb phân giải DNS 2 s/lần nên tự thấy bản mới, không cần khởi động lại
+  const env = readEnv();
+  const n = Number(args[0]);
+  if (!Number.isInteger(n) || n < 1 || n > 4) { console.error('Cách dùng: node deploy/cluster.mjs scale <1..4> [1|2|all]'); process.exit(1); }
+  const which = args[1] || (rehearsal(env) ? 'all' : '');
+  const list = which === 'all' ? ['1', '2'] : ['1', '2'].includes(which) ? [which] : (console.error('Chọn máy: 1, 2 hoặc all'), process.exit(1));
+  for (const node of list) compose(env, node, 'up', '-d', '--no-build', '--no-recreate', '--scale', `booking-service=${n}`, 'booking-service');
+  console.log(`Đã đặt ${n} bản booking-service trên máy ${list.join(', ')}. Kiểm tra: trang quản trị → Thí nghiệm → Tải đặt vé song song (cột "Bản booking-service").`);
 } else if (cmd === 'status') {
   const env = readEnv();
   const targets = [

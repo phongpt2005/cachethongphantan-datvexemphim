@@ -80,9 +80,9 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | **1** | **Transparency** *(Tính trong suốt)* | `api-gateway` làm facade duy nhất | Client chỉ gọi `POST /booking`, che giấu 4 microservices, 2 DB, gRPC và RabbitMQ phía sau. |
 | **2** | **Openness** *(Tính mở)* | `shared/protos/*.proto` | Chuẩn IDL Protobuf v3 cho phép bất kỳ ngôn ngữ nào (Go, Java, Rust) kết nối mà không đổi kiến trúc. |
-| **3** | **Concurrency Control** *(Chống trùng vé)* | `inventory-service` (Pessimistic & Optimistic) | Nhiều người cùng đặt một ghế thì chỉ một người được. Hỗ trợ cả 2 cơ chế khoá. |
+| **3** | **Concurrency Control** *(Chống trùng vé)* | `inventory-service` (Pessimistic `FOR UPDATE NOWAIT` & Optimistic `version`) | Nhiều người cùng đặt một ghế thì chỉ một người được. Đo trên trang quản trị với 10–200 khách cùng lúc qua 2 máy: luôn đúng 1 người thắng, kể cả khi quá tải (xem `DEMO-GUIDE.md` mục 4). |
 | **4** | **Scalability** *(Khả năng mở rộng)* | `docker compose up --scale booking-service=3` & Nginx | Mở rộng ngang các instance xử lý đơn hàng, Nginx round-robin gRPC tự động phát hiện container mới. |
-| **5** | **Fault Tolerance & Partial Failure** | `RabbitMQ` durable queue & `notification-service` | Tắt notification-service giữa chừng, luồng đặt vé vẫn hoàn tất; khi bật lại, worker tự xử lý bù. |
+| **5** | **Fault Tolerance & Partial Failure** | `RabbitMQ` durable queue & `notification-service` | Tắt notification-service giữa chừng, luồng đặt vé vẫn hoàn tất; khi bật lại, worker tự xử lý bù. Sự kiện trùng (at-least-once) bị loại nhờ đánh dấu `SET NX` trên Redis dùng chung 2 máy. |
 | **6** | **Asynchronous Decoupling** | Message Pattern `booking.confirmed` qua AMQP | Tách rời thời gian xử lý: Đặt vé phản hồi tức thì, gửi email hoá đơn được đẩy về hậu trường. |
 | **7** | **No Global Clock** | Microsecond Timestamp logging ở từng container | Minh chứng độ trễ mạng và sai lệch thời gian vật lý giữa các process/container độc lập. |
 
@@ -166,6 +166,9 @@ Demo bổ trợ lý thuyết Chương 3 (luồng, container): `demo/extra-chuong
 | `GET` | `/health/deep` | Trạng thái circuit breaker của gateway | 200 OK |
 | `GET` | `/admin/status` | Trang quản trị: vai trò CSDL, quyền ghi, RabbitMQ, hàng đợi, hộp thư của cả 3 máy | 200 OK |
 | `GET` | `/admin/bookings` | Trang quản trị: vé bán gần nhất, doanh thu hôm nay, số vé mỗi máy xử lý | 200 OK |
+| `POST` | `/admin/lab/race?n=50&strategy=pessimistic\|optimistic\|both` | Thí nghiệm: N khách cùng giữ 1 ghế, chia đều qua 2 gateway. Trả số người thắng, số bị từ chối, độ trễ p50/p95/max, trạng thái circuit breaker. Ghế được trả lại sau khi đo | 200 OK |
+| `POST` | `/admin/lab/eventloop?mode=block\|offload&ms=2000` | Thí nghiệm Chương 3: tính nặng trên event loop hoặc worker thread của một máy, đo độ trễ trả lời của cả 2 máy | 200 OK |
+| `GET` | `/admin/lab/runtime` | PID, số luồng nhân, độ trễ event loop, giới hạn cgroups, nhân HĐH của mọi container ở 2 máy | 200 OK |
 | `GET` | `/lab/cluster` | Ảnh chụp máy này: Primary/Standby, repmgr, Redis, hàng đợi, circuit, bản sao booking | 200 OK |
 | `POST` | `/lab/lock-strategy?mode=optimistic` | Đổi chiến lược khoá của inventory-service lúc đang chạy | 200 OK |
 | `GET` | `/lab/runtime`, `/lab/block`, `/lab/offload`, `/lab/slow` | Phục vụ demo bổ trợ Chương 3 (luồng, container) | 200 OK |

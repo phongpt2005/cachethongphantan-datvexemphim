@@ -175,6 +175,9 @@ services:
       # Email vé gửi tới hộp thư Mailpit trên Node 3
       SMTP_HOST: ${NODE3_IP}
       SMTP_PORT: 1025
+      # Chống gửi email trùng: đánh dấu đơn đã gửi trong Redis Master, dùng chung cho dịch vụ email của cả 2 máy
+      REDIS_HOST: ${NODE1_IP}
+      REDIS_PORT: 6379
     depends_on:
       rabbitmq: { condition: service_healthy }
 

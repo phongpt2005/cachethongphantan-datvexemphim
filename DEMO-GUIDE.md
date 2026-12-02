@@ -63,7 +63,7 @@ Xếp A và B cạnh nhau; D để ở màn hình thứ hai, hoặc chuyển tab
 
 ---
 
-## 3. Kịch bản (~18 phút)
+## 3. Kịch bản (~22 phút)
 
 Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy → nói 1–2 câu**. Phần "Nói" chỉ là gợi ý ý chính, đừng đọc thuộc lòng.
 
@@ -145,6 +145,29 @@ Tình huống nguy hiểm nhất: máy 1 không chết, chỉ mất liên lạc,
 **Nói:** máy chỉ thấy 1 trên 3 nút thì không dám nhận ghi, vì có thể phía bên kia đã bầu chủ mới. Thà dừng bán ở máy đó còn hơn bán trùng.
 **Trả lại:** `node deploy/cluster.mjs failback`.
 
+### Phần 8 — Thí nghiệm có số đo (4 phút)
+Ba thẻ cuối trang quản trị D, mục **Thí nghiệm**. Mỗi nút chạy trên cụm thật rồi in bảng số liệu. Chạy **sau** phần 7 và `failback`.
+
+**8a. Nhiều khách tranh một ghế** (đồng thời, chịu tải)
+**Làm:** chọn **50** → **So sánh cả hai**. Chờ khoảng 5 giây.
+**Chỉ:** cả hai dòng đều *Giữ được* **1**, *Bị từ chối* 49, *Bán trùng*: **Không**. Người thắng có thể ở Máy 1 hoặc Máy 2. Cột p95 cho biết khách chậm nhất phải chờ bao lâu.
+**Làm tiếp (nếu còn thời gian):** chọn **100** → **Khoá bi quan**.
+**Chỉ:** vẫn đúng 1 người thắng, nhưng có vài *Lỗi* 504 và cột *Circuit sau đợt* ghi **mở**: laptop quá tải, yêu cầu vượt hạn chót 1,5 s, gateway chủ động từ chối nhanh thay vì để khách chờ mãi. Thí nghiệm tự chờ mạch đóng lại rồi mới báo kết quả, nên website bán vé tiếp được ngay.
+**Nói:** dù quá tải, bất biến "một ghế một người" không bao giờ bị vi phạm. Khoá bi quan dùng `FOR UPDATE NOWAIT`: ghế đang bị khoá thì báo bận ngay, không xếp hàng chờ.
+
+**8b. Luồng: event loop và worker thread** (Chương 3, mục 3.1)
+**Làm:** bấm **Tính trên luồng event loop**, rồi **Tính trên worker thread**.
+**Chỉ:**
+- Event loop: máy tính toán trả lời chậm nhất **~2 000 ms** (đứng hình đúng bằng thời gian tính), máy kia vẫn **~30–60 ms**.
+- Worker thread: máy tính toán vẫn trả lời **~30–60 ms**.
+
+**Nói:** mỗi dịch vụ Node.js là một *máy trạng thái hữu hạn* chạy trên một luồng (Hình 3.7 trong giáo trình). Việc nặng CPU chặn luồng đó thì cả tiến trình đứng; đẩy việc sang luồng worker (mô hình dispatcher/worker) thì tiến trình vẫn phục vụ được. Máy kia không bị ảnh hưởng: đó là lợi ích của việc phân tán.
+
+**8c. Tiến trình, luồng và container** (Chương 3, mục 3.2)
+**Làm:** bấm **Xem**.
+**Chỉ:** mọi dịch vụ đều có **PID 1** (PID namespace riêng), mỗi container một hostname và IP riêng, ~11 luồng nhân (1 luồng JS + thread pool của libuv + luồng của V8), giới hạn **1 CPU · 256 MiB** (cgroups), và **cùng một nhân** `…-WSL2`.
+**Nói:** container ảo hoá môi trường của hệ điều hành chứ không ảo hoá phần cứng. Mọi container dùng chung một nhân, nên khởi động nhanh và nhẹ hơn máy ảo.
+
 ### Kết thúc (1 phút)
 Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đầy đủ email. Tóm tắt bằng lời: mọi sự cố vừa rồi, khách chỉ thấy vài chục giây chờ và không mất vé hay email nào.
 
@@ -160,6 +183,25 @@ Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đ�
 | Bật lại dịch vụ email → hộp thư nhận email chờ | < 5 s |
 | `failback` | ~20 s |
 | Đặt vé bình thường (giữ ghế + thanh toán) | 60–120 ms mỗi bước |
+
+**Thí nghiệm trên trang quản trị** (đo 25/11/2026, laptop tập dượt, mỗi dịch vụ giới hạn 1 CPU và 256 MiB, 3 nút chạy chung 1 laptop):
+
+| Khách cùng giữ 1 ghế | Cách khoá | Giữ được | Lỗi | p50 | p95 | Bán trùng |
+| :--- | :--- | :---: | :---: | ---: | ---: | :---: |
+| 10 | bi quan / lạc quan | 1 / 1 | 0 | 440–940 ms / 340–730 ms | 0,6–1,4 s / 0,4–0,8 s | Không |
+| 30 | bi quan / lạc quan | 1 / 1 | 0 | 0,6–1,6 s / 0,8–1,3 s | 1,1–1,8 s / 1,3–1,5 s | Không |
+| 50 | bi quan / lạc quan | 1 / 1 | 0 | 1,2–1,3 s / 0,7 s | 1,5–2,3 s / 0,9–1,1 s | Không |
+| 100 | bi quan / lạc quan | 1 / 1 | 4 / 56 (504 → circuit mở) | 2,4 s / 2,0 s | 3,1 s / 2,5 s | Không |
+| 200 | bi quan | 1 | 96 (504 → circuit mở) | 2,8 s | 4,0 s | Không |
+
+Trước khi dùng `NOWAIT`, khoá bi quan với 100 khách cho **0** người giữ được ghế: 61 yêu cầu lỗi và circuit breaker mở. Lý do là các khách thua lần lượt phải lấy khoá dòng chỉ để bị từ chối (~100 ms mỗi khách), nên tổng thời gian vượt hạn chót 1,5 s.
+
+Độ trễ tăng theo số khách vì mỗi lượt hỏi CSDL đi qua mạng ảo của Docker Desktop và một chặng pg-router. Không dịch vụ nào chạm giới hạn CPU (đo bằng `docker stats` trong lúc chạy). Trên 3 máy thật, độ trễ mạng sẽ khác.
+
+| Luồng (2 000 ms tính toán) | Máy tính toán trả lời chậm nhất | Máy kia |
+| :--- | ---: | ---: |
+| Trên luồng event loop | 1 953–2 061 ms | 34–63 ms |
+| Trên worker thread | 36–59 ms | 29–74 ms |
 
 ---
 
@@ -186,9 +228,11 @@ Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đ�
 3. **Node 3 chết thì sao?** Máy 1 + Máy 2 vẫn là 2/3, mọi thứ chạy bình thường. Chết thêm một máy nữa thì hệ thống dừng nhận ghi để giữ dữ liệu đúng.
 4. **Có mất vé khi failover không?** Giao dịch đã xác nhận đã được gửi sang bản sao. Nếu máy chính chết đúng trong vài ms trước khi kịp gửi thì giao dịch cuối có thể mất; muốn tuyệt đối thì dùng nhân bản đồng bộ (ghi chậm hơn).
 5. **Bộ cân bằng tải gửi lại yêu cầu đặt vé sang máy kia có gây đặt trùng không?** Không. Mỗi yêu cầu mang một mã riêng (idempotency key), gửi lại thì nhận đúng kết quả cũ. Tệ nhất là nhận "ghế đã có người giữ".
-6. **Email có thể bị gửi 2 lần không?** Hàng đợi bảo đảm "ít nhất một lần". Dịch vụ email nhớ các đơn đã gửi để bỏ qua bản trùng (lưu trong bộ nhớ của từng máy, nên hiếm khi vẫn có thể trùng; bản thật sẽ lưu vào CSDL).
+6. **Email có thể bị gửi 2 lần không?** Hàng đợi bảo đảm "ít nhất một lần", nên có thể nhận trùng sự kiện. Trước khi gửi, dịch vụ email "nhận phần" đơn bằng `SET mail:<mã đơn> NX` trên Redis Master, dùng chung cho cả 2 máy. Bản trùng đến máy nào cũng thấy *đã gửi* và bỏ qua. Đã thử phát lại cùng một sự kiện 3 lần: cả hai máy đều bỏ qua, hộp thư chỉ có 1 email. Nếu máy đang gửi chết giữa chừng, quyền gửi tự hết hạn sau 60 s để máy kia gửi thay. Khi Redis không trả lời, dịch vụ quay về dùng bộ nhớ tại chỗ: vẫn gửi được, chỉ hiếm khi có thể trùng.
 7. **Failover ~20 giây có lâu không?** Phần lớn là thời gian chờ để chắc chắn máy chính chết thật (ping 3 lần × 2 s, rồi bỏ phiếu). Rút ngắn thì dễ chuyển nhầm khi mạng chập chờn.
 8. **Thanh toán có thật không?** Mô phỏng. Chỗ gắn cổng thanh toán thật nằm ở bước "chốt vé" (`confirmHold` trong booking-service).
+9. **Vì sao không bao giờ bán trùng kể cả khi quá tải?** Mọi lệnh giữ ghế đều về một CSDL chính và đổi trạng thái ghế trong một giao dịch có khoá: khoá bi quan dùng `FOR UPDATE NOWAIT`, khoá lạc quan dùng cột `version`. Quá tải chỉ làm một số yêu cầu bị từ chối (504/503), không làm hai giao dịch cùng thắng. Phần 8a đo được điều này với 10–200 khách.
+10. **Node.js đơn luồng thì sao gọi là đa luồng?** Mã JavaScript chạy trên 1 luồng (event loop), nhưng tiến trình có ~11 luồng nhân: thread pool của libuv lo I/O đĩa và DNS, cộng các luồng của V8. Việc nặng CPU thì phải tự đẩy sang `worker_threads`. Phần 8b cho thấy khác biệt.
 
 ---
 

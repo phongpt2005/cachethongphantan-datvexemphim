@@ -388,11 +388,20 @@ export class InventoryService implements OnModuleInit {
 
     try {
       const [{ now }] = await queryRunner.query('SELECT now() AS now');
-      const seats = await queryRunner.manager.find(Seat, {
-        where: { id: In(ids), showtimeId: showtime.id },
-        order: { id: 'ASC' },
-        lock: { mode: 'pessimistic_write' },
-      });
+      // NOWAIT: ghế đang bị giao dịch khác khoá -> từ chối NGAY thay vì xếp hàng chờ khoá.
+      // Không có NOWAIT, N khách tranh 1 ghế phải lần lượt lấy khoá chỉ để bị từ chối (đo được ~100 ms/khách,
+      // 30 khách là vượt hạn chót 1,5 s và làm circuit breaker mở). Thứ tự id cố định vẫn giữ để tránh deadlock.
+      let seats: Seat[];
+      try {
+        seats = await queryRunner.manager.find(Seat, {
+          where: { id: In(ids), showtimeId: showtime.id },
+          order: { id: 'ASC' },
+          lock: { mode: 'pessimistic_write', onLocked: 'nowait' },
+        });
+      } catch (err) {
+        if (err?.code !== '55P03') throw err; // 55P03 = lock_not_available
+        throw new RpcException({ code: status.ALREADY_EXISTS, message: 'Ghế đang được người khác giữ, vui lòng chọn ghế khác hoặc thử lại sau giây lát' });
+      }
 
       if (this.checkSeats(showtime, ids, seats, ref, new Date(now), hold)) {
         await queryRunner.commitTransaction();

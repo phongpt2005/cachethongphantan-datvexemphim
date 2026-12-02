@@ -173,6 +173,9 @@ services:
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
+      # Chống gửi email trùng: đánh dấu đơn đã gửi trong Redis Master, dùng chung cho dịch vụ email của cả 2 máy
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
     depends_on:
       rabbitmq:
         condition: service_healthy

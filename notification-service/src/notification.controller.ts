@@ -2,9 +2,13 @@ import { Controller, Logger } from '@nestjs/common';
 import { EventPattern, Payload, Ctx, RmqContext } from '@nestjs/microservices';
 import * as nodemailer from 'nodemailer';
 import * as QRCode from 'qrcode';
+import Redis from 'ioredis';
 
-// Outbox gửi "ít nhất một lần" -> có thể nhận trùng một sự kiện; nhớ các đơn gần nhất để không gửi email 2 lần
+// Outbox gửi "ít nhất một lần" -> có thể nhận trùng một sự kiện.
+// Chống gửi email 2 lần: đánh dấu đơn trong Redis (dùng chung 2 máy) + bộ nhớ tại chỗ (khi Redis không trả lời)
 const SEEN_LIMIT = 10_000;
+const CLAIM_TTL_S = 60; // máy đang gửi chết giữa chừng -> sau 60 s máy khác được gửi lại
+const SENT_TTL_S = 7 * 24 * 3600;
 // Gửi email lỗi (máy chủ thư chưa sẵn sàng) -> trả thông điệp về hàng đợi sau một lúc để thử lại
 const RETRY_DELAY_MS = 3000;
 
@@ -23,6 +27,17 @@ interface Ticket { bookingId: string; seatCode: string; price: number }
 export class NotificationController {
   private readonly logger = new Logger(`Notification ${NODE_ID}`);
   private readonly seen = new Set<string>();
+  private readonly redis: Redis | null = process.env.REDIS_HOST
+    ? new Redis({
+        host: process.env.REDIS_HOST,
+        port: Number(process.env.REDIS_PORT || 6379),
+        connectTimeout: 2000,
+        commandTimeout: 1000,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false, // Redis chết -> lỗi ngay, không treo việc gửi email
+        retryStrategy: (n) => Math.min(n * 500, 5000),
+      })
+    : null;
   private readonly mailer = nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'mailpit',
     port: Number(process.env.SMTP_PORT || 1025),
@@ -33,15 +48,28 @@ export class NotificationController {
   });
   private readonly from = process.env.MAIL_FROM || 'PTIT Cinema <ve@ptit-cinema.local>';
 
+  constructor() {
+    // Redis mất kết nối: ioredis tự nối lại; chỉ ghi log một lần mỗi lần đổi trạng thái
+    let down = false;
+    this.redis?.on('error', (e) => { if (!down) this.logger.warn(`Redis chống trùng không trả lời (${e.message}) — tạm dùng bộ nhớ tại chỗ`); down = true; });
+    this.redis?.on('ready', () => { if (down) this.logger.log('Redis chống trùng đã nối lại'); down = false; });
+  }
+
   @EventPattern('booking.confirmed')
   async handleBookingConfirmed(@Payload() data: any, @Ctx() context: RmqContext) {
     const channel = context.getChannelRef();
     const msg = context.getMessage();
     const key = data?.requestId || data?.bookingId;
 
-    if (key && this.seen.has(key)) {
-      this.logger.log(`Bỏ qua sự kiện trùng của đơn ${key}`);
+    const claim = await this.claim(key);
+    if (claim === 'sent') {
+      this.logger.log(`Bỏ qua sự kiện trùng của đơn ${key} (đã gửi email trước đó)`);
       return channel.ack(msg);
+    }
+    if (claim === 'busy') {
+      // Dịch vụ email ở máy kia đang gửi đúng đơn này: trả lại hàng đợi, lát nữa sẽ thấy 'sent' và bỏ qua
+      this.logger.log(`Đơn ${key} đang được dịch vụ email khác gửi — đợi ${RETRY_DELAY_MS / 1000} s`);
+      return this.requeueLater(channel, msg);
     }
     // Sự kiện kiểu cũ (một vé) vẫn xử lý được
     const tickets: Ticket[] = (data?.tickets?.length ? [...data.tickets] : [{ bookingId: data?.bookingId, seatCode: data?.seatCode, price: data?.price }])
@@ -60,16 +88,50 @@ export class NotificationController {
       channel.ack(msg);
     } catch (err) {
       this.logger.warn(`Chưa gửi được email đơn ${key}: ${err?.message} — thử lại sau ${RETRY_DELAY_MS / 1000} s`);
-      setTimeout(() => {
-        try { channel.nack(msg, false, true); } catch {}
-      }, RETRY_DELAY_MS);
+      await this.unclaim(key);
+      this.requeueLater(channel, msg);
     }
+  }
+
+  private requeueLater(channel: any, msg: any) {
+    setTimeout(() => {
+      try { channel.nack(msg, false, true); } catch {}
+    }, RETRY_DELAY_MS);
+  }
+
+  /**
+   * Nhận quyền gửi email cho một đơn (SET NX trong Redis Master, dùng chung cho cả 2 máy):
+   *  - 'mine' : chưa ai gửi -> máy này gửi
+   *  - 'sent' : đã gửi rồi (sự kiện trùng do outbox gửi "ít nhất một lần") -> bỏ qua
+   *  - 'busy' : máy kia đang gửi dở -> đợi
+   * Redis không trả lời -> dùng bộ nhớ của máy này như trước (vẫn bán vé, chỉ hiếm khi có thể trùng email).
+   */
+  private async claim(key?: string): Promise<'mine' | 'sent' | 'busy'> {
+    if (!key) return 'mine';
+    if (this.seen.has(key)) return 'sent';
+    if (!this.redis) return 'mine';
+    try {
+      const ok = await this.redis.set(`mail:${key}`, `sending:${NODE_ID}`, 'EX', CLAIM_TTL_S, 'NX');
+      if (ok === 'OK') return 'mine';
+      const cur = await this.redis.get(`mail:${key}`);
+      if (cur?.startsWith('sent')) return 'sent';
+      if (cur === `sending:${NODE_ID}`) return 'mine'; // chính máy này nhận lại sau khi thử lại
+      return cur ? 'busy' : 'mine';
+    } catch {
+      return 'mine';
+    }
+  }
+
+  private async unclaim(key?: string) {
+    if (!key || !this.redis) return;
+    try { await this.redis.del(`mail:${key}`); } catch {}
   }
 
   private remember(key?: string) {
     if (!key) return;
     this.seen.add(key);
     if (this.seen.size > SEEN_LIMIT) this.seen.delete(this.seen.values().next().value);
+    this.redis?.set(`mail:${key}`, `sent:${NODE_ID}`, 'EX', SENT_TTL_S).catch(() => {});
   }
 
   private async send(d: any, tickets: Ticket[]) {
