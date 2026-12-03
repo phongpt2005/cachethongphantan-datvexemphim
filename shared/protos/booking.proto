@@ -6,12 +6,47 @@ service BookingService {
   rpc CreateBooking (CreateBookingRequest) returns (CreateBookingResponse);
   rpc GetBooking (GetBookingRequest) returns (BookingResponse);
   rpc ResetData (ResetBookingRequest) returns (ResetBookingResponse);
+  // Luồng có thanh toán: giữ chỗ có hạn -> thanh toán + chốt vé, hoặc huỷ
+  rpc CreateHold (CreateHoldRequest) returns (HoldResponse);
+  rpc ConfirmHold (ConfirmHoldRequest) returns (CreateBookingResponse);
+  rpc ReleaseHold (ReleaseHoldRequest) returns (HoldResponse);
+  // "Vé của tôi" theo email + một mã vé (không phụ thuộc trình duyệt)
+  rpc LookupTickets (LookupTicketsRequest) returns (TicketsResponse);
+  // Trang quản trị: vé bán gần nhất + thống kê
+  rpc ListRecent (ListRecentRequest) returns (RecentResponse);
+}
+
+message ListRecentRequest {
+  int32 limit = 1;
+}
+
+message RecentResponse {
+  repeated TicketDetail tickets = 1;
+  int32 ticketsTotal = 2;
+  int32 ticketsToday = 3;
+  int32 revenueToday = 4;
+  int32 byNode1 = 5;
+  int32 byNode2 = 6;
 }
 
 message CreateBookingRequest {
   string showtimeId = 1;
   string seatId = 2;
   string userName = 3;
+  // Đặt nhiều ghế một lần (nguyên tử). Có seatIds thì bỏ qua seatId
+  repeated string seatIds = 4;
+  // Khoá idempotency: client gửi lại (timeout, LB retry) với cùng requestId không tạo vé mới
+  string requestId = 5;
+  // Email nhận vé (tuỳ chọn với client demo, bắt buộc trên trang web)
+  string email = 6;
+}
+
+message Ticket {
+  string bookingId = 1;
+  string seatId = 2;
+  string seatCode = 3;
+  string createdAt = 4;
+  int32 price = 5;
 }
 
 message CreateBookingResponse {
@@ -26,6 +61,15 @@ message CreateBookingResponse {
   string createdAt = 9;
   string processedByHost = 10;
   string timestamp = 11;
+  repeated Ticket tickets = 12;
+  bool replayed = 13;
+  string requestId = 14;
+  int32 totalPrice = 15;
+  string paymentMethod = 16;
+  string paymentRef = 17;
+  string room = 18;
+  string showTime = 19;
+  string startsAt = 20;
 }
 
 message GetBookingRequest {
@@ -40,6 +84,13 @@ message BookingResponse {
   string status = 5;
   string createdAt = 6;
   string processedByHost = 7;
+  string seatCode = 8;
+  string movieName = 9;
+  string requestId = 10;
+  int32 price = 11;
+  string room = 12;
+  string showTime = 13;
+  string startsAt = 14;
 }
 
 message ResetBookingRequest {}
@@ -47,4 +98,75 @@ message ResetBookingRequest {}
 message ResetBookingResponse {
   bool success = 1;
   string message = 2;
+}
+
+message CreateHoldRequest {
+  string showtimeId = 1;
+  repeated string seatIds = 2;
+  string userName = 3;
+  string email = 4;
+  // Khoá idempotency = mã đơn giữ chỗ
+  string requestId = 5;
+}
+
+message HeldSeat {
+  string seatId = 1;
+  string seatCode = 2;
+  int32 price = 3;
+}
+
+message HoldResponse {
+  string holdId = 1;
+  string showtimeId = 2;
+  string movieName = 3;
+  string userName = 4;
+  repeated HeldSeat seats = 5;
+  int32 totalPrice = 6;
+  string expiresAt = 7;
+  // Số giây còn giữ ghế, tính theo đồng hồ CSDL (client đếm ngược từ lúc nhận)
+  int32 holdRemainingSeconds = 8;
+  string status = 9;
+  bool replayed = 10;
+  string processedByHost = 11;
+  string room = 12;
+  string showTime = 13;
+  string startsAt = 14;
+}
+
+message ConfirmHoldRequest {
+  string holdId = 1;
+  // card | ewallet | bank (thanh toán mô phỏng)
+  string paymentMethod = 2;
+}
+
+message ReleaseHoldRequest {
+  string holdId = 1;
+}
+
+message LookupTicketsRequest {
+  string email = 1;
+  string code = 2;
+}
+
+message TicketDetail {
+  string bookingId = 1;
+  string seatId = 2;
+  string seatCode = 3;
+  string movieName = 4;
+  string showtimeId = 5;
+  string room = 6;
+  string showTime = 7;
+  string startsAt = 8;
+  int32 price = 9;
+  string status = 10;
+  string userName = 11;
+  string paymentRef = 12;
+  string createdAt = 13;
+  string node = 14;
+  string requestId = 15;
+  string email = 16;
+}
+
+message TicketsResponse {
+  repeated TicketDetail tickets = 1;
 }

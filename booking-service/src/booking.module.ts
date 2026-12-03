@@ -6,6 +6,8 @@ import * as fs from 'fs';
 import { BookingController } from './booking.controller';
 import { BookingService } from './booking.service';
 import { Booking } from './entities/booking.entity';
+import { OutboxEvent } from './entities/outbox-event.entity';
+import { Hold } from './entities/hold.entity';
 
 // Resolve proto path
 let protoPath = process.env.INVENTORY_PROTO_PATH;
@@ -23,15 +25,15 @@ if (!protoPath) {
   imports: [
     TypeOrmModule.forRoot({
       type: 'postgres',
-      host: process.env.DB_HOST || 'localhost',
-      port: parseInt(process.env.DB_PORT || '5432', 10),
+      host: process.env.DB_MASTER_HOST || process.env.DB_HOST || 'localhost',
+      port: parseInt(process.env.DB_MASTER_PORT || process.env.DB_PORT || '5432', 10),
       username: process.env.DB_USER || 'postgres',
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_NAME || 'booking_db',
-      entities: [Booking],
+      entities: [Booking, OutboxEvent, Hold],
       synchronize: true, // Auto-create tables for demo
     }),
-    TypeOrmModule.forFeature([Booking]),
+    TypeOrmModule.forFeature([Booking, OutboxEvent, Hold]),
     ClientsModule.register([
       {
         name: 'INVENTORY_PACKAGE',
@@ -46,10 +48,13 @@ if (!protoPath) {
         name: 'RABBITMQ_CLIENT',
         transport: Transport.RMQ,
         options: {
-          urls: [process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672'],
+          // Danh sách nút RabbitMQ (cách nhau dấu phẩy): nút tại chỗ trước, nút máy khác để dự phòng
+          urls: (process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672').split(','),
           queue: 'booking.confirmed',
           queueOptions: {
             durable: true,
+            // Quorum queue: nhân bản bằng Raft trên 3 nút RabbitMQ, chết 1 nút vẫn nhận/giao tin
+            arguments: { 'x-queue-type': 'quorum' },
           },
         },
       },

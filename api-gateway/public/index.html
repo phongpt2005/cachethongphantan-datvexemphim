@@ -1,0 +1,967 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PTIT Cinema – Đặt vé xem phim</title>
+<style>
+  :root {
+    --bg: #0e0c11;
+    --bg-2: #17141c;
+    --card: #1d1923;
+    --line: #2e2836;
+    --ink: #f3eef5;
+    --muted: #a59bae;
+    --red: #e5484d;
+    --red-dark: #b3261e;
+    --gold: #f5c451;
+    --ok: #46c37b;
+    --warn: #f0a33a;
+    --seat: #4a4255;
+    --seat-vip: #6b4f2c;
+    --seat-sold: #1a171f;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Segoe UI", "Open Sans", system-ui, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  a { color: inherit; }
+  button { font: inherit; cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+  header { position: sticky; top: 0; z-index: 10; background: rgba(14, 12, 17, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1180px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 22px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: .3px; text-decoration: none; }
+  .logo i { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, var(--red), var(--red-dark)); display: grid; place-items: center; font-style: normal; font-size: 15px; }
+  .logo span { color: var(--red); }
+  nav { display: flex; gap: 4px; }
+  nav a { text-decoration: none; padding: 7px 12px; border-radius: 8px; color: var(--muted); font-weight: 600; }
+  nav a.active, nav a:hover { color: var(--ink); background: var(--bg-2); }
+  .grow { flex: 1; }
+  /* Chip "Phục vụ bởi Máy 1/2" chỉ hiện ở chế độ demo (?demo=1): người dùng thật không cần biết hạ tầng */
+  .server { display: none; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
+  body.demo .server { display: flex; }
+  .server b { color: var(--ink); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(70, 195, 123, .18); }
+  .dot.bad { background: var(--red); box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
+
+  .alert { display: none; background: #3a2414; color: #ffd9a8; border-bottom: 1px solid #5c3a1c; }
+  .alert.show { display: block; }
+  .alert.err { background: #3a1517; color: #ffc2c4; border-color: #5c2226; }
+  .alert div { max-width: 1180px; margin: 0 auto; padding: 9px 20px; font-size: 14px; }
+
+  main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 26px 20px 50px; }
+  footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  footer div { max-width: 1180px; margin: 0 auto; padding: 16px 20px; display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
+  #footStat { display: none; }
+  body.demo #footStat { display: inline; }
+
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
+  h2 { font-size: 21px; margin: 0 0 14px; }
+  .muted { color: var(--muted); }
+  .hero { padding: 28px; border-radius: var(--radius); margin-bottom: 30px; background: radial-gradient(1200px 300px at 0% 0%, rgba(229, 72, 77, .28), transparent 60%), var(--bg-2); border: 1px solid var(--line); }
+  .hero p { margin: 0; color: var(--muted); max-width: 640px; }
+
+  .movies { display: grid; gap: 18px; }
+  .movie { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .poster { aspect-ratio: 2 / 3; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; justify-content: flex-end; font-weight: 800; font-size: 20px; line-height: 1.15; text-shadow: 0 2px 12px rgba(0, 0, 0, .5); position: relative; overflow: hidden; }
+  .poster small { font-size: 11px; font-weight: 600; letter-spacing: 1.5px; opacity: .8; text-transform: uppercase; margin-bottom: 6px; }
+  .poster .age { position: absolute; top: 10px; left: 10px; font-size: 11px; background: rgba(0, 0, 0, .55); padding: 2px 7px; border-radius: 5px; text-shadow: none; }
+  .movie h3 { margin: 2px 0 4px; font-size: 21px; }
+  .meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .meta span { background: var(--bg-2); border: 1px solid var(--line); padding: 1px 9px; border-radius: 999px; }
+  .movie p { margin: 0 0 14px; color: #d6cedb; }
+  .times { display: flex; flex-wrap: wrap; gap: 10px; }
+  .time { min-width: 120px; text-align: left; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); border-radius: 10px; padding: 8px 14px; text-decoration: none; transition: border-color .15s, transform .15s; }
+  .time:hover { border-color: var(--red); transform: translateY(-1px); }
+  .time b { font-size: 18px; display: block; }
+  .time small { color: var(--muted); font-size: 12px; }
+  .time.full { opacity: .45; pointer-events: none; }
+  .time .left { color: var(--ok); }
+  .time .left.low { color: var(--warn); }
+
+  .days { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 18px; }
+  .days button { border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); border-radius: 999px; padding: 7px 14px; font-weight: 600; }
+  .days button[aria-selected="true"] { background: var(--red); border-color: var(--red); color: #fff; }
+  .qr { background: #fff; border-radius: 6px; padding: 3px; width: 92px; height: 92px; margin-top: 6px; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .lookup2 { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-bottom: 8px; max-width: 760px; }
+  .lookup2 .btn { width: auto; margin: 0; padding: 0 18px; font-size: 14px; }
+  .back { display: inline-block; margin-bottom: 14px; color: var(--muted); text-decoration: none; }
+  .back:hover { color: var(--ink); }
+  .booking { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  .screen { height: 34px; margin: 4px auto 26px; max-width: 520px; border-top: 4px solid #d8d0e0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; text-align: center; padding-top: 8px; font-size: 12px; letter-spacing: 4px; color: var(--muted); box-shadow: 0 -14px 30px -18px rgba(255, 255, 255, .45); }
+  /* Sơ đồ ghế cuộn ngang trên màn hình hẹp thay vì thu ghế quá nhỏ */
+  .seats { display: grid; gap: 8px; justify-content: safe center; overflow-x: auto; padding: 4px 2px 8px; }
+  .row { display: flex; gap: 7px; align-items: center; flex: none; }
+  .row .lbl { width: 18px; color: var(--muted); font-size: 12px; text-align: center; flex: none; }
+  .gap { width: 16px; flex: none; }
+  .seat { width: 34px; height: 30px; flex: none; border-radius: 7px 7px 4px 4px; border: 1px solid transparent; background: var(--seat); color: #e4dcea; font-size: 11px; font-weight: 600; padding: 0; transition: background .12s, transform .12s; }
+  .seat.vip { background: var(--seat-vip); color: #ffe6b8; }
+  .seat:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--red); }
+  .seat.sel { background: var(--red); color: #fff; box-shadow: 0 0 0 2px #fff inset; }
+  /* Ghế đã bán: nền tối + dấu ✕ + viền nét đứt -> không chỉ phân biệt bằng màu */
+  .seat.sold { background: var(--seat-sold); color: #6f6679; border: 1px dashed #3e3746; font-size: 13px; }
+  /* Ghế đang được người khác giữ để thanh toán: sọc chéo + ⏳ */
+  .seat.held { background: repeating-linear-gradient(135deg, #2a2431 0 4px, #1f1b25 4px 8px); color: #a59bae; border: 1px dashed #4b4356; font-size: 12px; }
+  .seat.flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { 0% { background: var(--gold); color: #000; } 100% { background: var(--seat-sold); } }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 18px; font-size: 13px; color: var(--muted); }
+  .legend i { display: inline-grid; place-items: center; width: 18px; height: 16px; border-radius: 4px 4px 2px 2px; vertical-align: -3px; margin-right: 6px; font-style: normal; font-size: 10px; }
+  .live { font-size: 12.5px; color: var(--muted); text-align: center; margin-top: 10px; }
+
+  .sum h3 { margin: 0 0 2px; font-size: 19px; }
+  .sum dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 14px; }
+  .sum dt { color: var(--muted); }
+  .sum dd { margin: 0; text-align: right; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .chip { background: var(--red); color: #fff; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 6px; }
+  .total { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px dashed var(--line); padding-top: 12px; margin-top: 4px; }
+  .total b { font-size: 24px; color: var(--gold); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  input { width: 100%; background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); border-radius: 9px; padding: 10px 12px; font: inherit; }
+  input:focus { outline: none; border-color: var(--red); }
+  input[aria-invalid="true"] { border-color: var(--warn); }
+  .field-err { font-size: 12.5px; color: var(--warn); margin-top: 4px; min-height: 0; }
+  .btn { width: 100%; margin-top: 16px; border: 0; border-radius: 10px; padding: 13px; font-weight: 700; font-size: 16px; background: var(--red); color: #fff; }
+  .btn:hover:not(:disabled) { background: #f05a5f; }
+  .btn:disabled { background: #4a2a2d; color: #b9a2a4; }
+  .btn.ghost { background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); }
+  .btn.warn { background: var(--warn); color: #1d1206; }
+  .countdown { font-size: 22px; font-weight: 800; text-align: center; padding: 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); margin: 6px 0 12px; font-variant-numeric: tabular-nums; }
+  .countdown.low { color: var(--warn); border-color: var(--warn); }
+  .facts { font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px dashed var(--line); border-radius: 8px; padding: 7px 11px; margin: -4px 0 12px; }
+  .co-list { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; margin: 0 0 12px; font-size: 14px; }
+  .co-list dt { color: var(--muted); }
+  .co-list dd { margin: 0; text-align: right; }
+  .co-list .co-total { border-top: 1px dashed var(--line); padding-top: 8px; color: var(--ink); font-weight: 700; }
+  .co-list dd.co-total { color: var(--gold); font-size: 18px; }
+  .paymethods { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 10px; margin: 0; }
+  .paymethods legend { color: var(--muted); font-size: 13px; padding: 0 6px; }
+  .paymethods label { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 14.5px; margin: 6px 0; cursor: pointer; }
+  .paymethods input { width: auto; accent-color: var(--red); }
+  .hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  .msg { margin-top: 12px; font-size: 14px; border-radius: 9px; padding: 9px 12px; display: none; }
+  .msg.show { display: block; }
+  .msg.err { background: #3a1517; color: #ffc2c4; }
+  .msg.warn { background: #3a2414; color: #ffd9a8; }
+  .msg.ok { background: #14301f; color: #b6f0cb; }
+
+  .tickets { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+  .ticket { display: grid; grid-template-columns: minmax(0, 1fr) 120px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .ticket .main { padding: 16px 18px; }
+  .ticket h3 { margin: 0 0 4px; font-size: 18px; }
+  .ticket .stub { border-left: 2px dashed var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: var(--bg-2); position: relative; }
+  .ticket .stub b { font-size: 26px; color: var(--gold); }
+  .ticket .stub small { color: var(--muted); font-size: 11px; }
+  .ticket .row2 { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 4px 20px; font-size: 13px; margin-top: 8px; }
+  .ticket .row2 span { color: var(--muted); display: block; font-size: 11.5px; }
+  .code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: var(--muted); margin-top: 10px; word-break: break-all; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-top: 8px; }
+  .badge.ok { background: #14301f; color: #8fe3b0; }
+  .badge.wait { background: #2d2734; color: var(--muted); }
+  .badge.bad { background: #3a1517; color: #ffc2c4; }
+  .lookup { display: flex; gap: 10px; margin-bottom: 22px; max-width: 640px; }
+  .lookup .btn { width: auto; margin: 0; padding: 0 18px; font-size: 14px; }
+  .empty { text-align: center; padding: 50px 20px; color: var(--muted); background: var(--card); border: 1px dashed var(--line); border-radius: var(--radius); }
+  .empty .btn { width: auto; display: inline-block; padding: 10px 22px; text-decoration: none; }
+
+  .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .7); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+  .modal.show { display: flex; }
+  .modal .box { width: min(560px, 100%); max-height: 90vh; overflow: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
+  .modal h2 { display: flex; align-items: center; gap: 10px; }
+  .modal .tickets { grid-template-columns: 1fr; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: #2b2431; border: 1px solid var(--line); color: var(--ink); padding: 11px 18px; border-radius: 10px; opacity: 0; transition: .25s; z-index: 30; max-width: calc(100% - 32px); pointer-events: none; }
+  .toast.show { opacity: 1; transform: translateX(-50%); }
+  .skeleton { height: 220px; border-radius: var(--radius); background: linear-gradient(90deg, var(--card), var(--bg-2), var(--card)); background-size: 200% 100%; animation: sk 1.2s infinite linear; }
+  @keyframes sk { to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+  @media (max-width: 900px) {
+    .booking { grid-template-columns: 1fr; }
+    .server .host { display: none; }
+  }
+  @media (max-width: 640px) {
+    .bar { gap: 10px; padding: 10px 16px; flex-wrap: wrap; }
+    main { padding: 18px 16px 40px; }
+    .movie { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; padding: 12px; }
+    .poster { font-size: 13px; padding: 8px; }
+    .poster small { display: none; }
+    .movie p { display: none; }
+    .time { min-width: 0; padding: 6px 10px; }
+    .panel { padding: 14px 10px; }
+    /* Ghế vẫn đủ lớn để chạm (≈ 32 px); sơ đồ cuộn ngang nếu không vừa */
+    .seat { width: 32px; height: 32px; font-size: 11px; }
+    .row { gap: 5px; }
+    .row .lbl { width: 14px; font-size: 11px; }
+    .gap { width: 10px; }
+    .legend { gap: 6px 14px; font-size: 12px; }
+    .tickets { grid-template-columns: 1fr; }
+    .lookup { flex-direction: column; }
+    .lookup2 { grid-template-columns: 1fr; }
+    .lookup2 .btn { padding: 11px; }
+    .lookup .btn { padding: 11px; }
+    h1 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<a class="sr-only" href="#view">Bỏ qua tới nội dung chính</a>
+<header>
+  <div class="bar">
+    <a class="logo" href="#/"><i aria-hidden="true">▶</i>PTIT <span>Cinema</span></a>
+    <nav aria-label="Điều hướng chính">
+      <a href="#/" data-nav="home">Phim đang chiếu</a>
+      <a href="#/ve" data-nav="tickets">Vé của tôi</a>
+    </nav>
+    <div class="grow"></div>
+    <div class="server" title="Máy chủ đã xử lý yêu cầu gần nhất của bạn (qua bộ cân bằng tải)">
+      <span class="dot" id="srvDot"></span><span>Phục vụ bởi <b id="srvNode">…</b><span class="host" id="srvHost"></span></span>
+    </div>
+  </div>
+  <div class="alert" id="alert" role="status" aria-live="polite"><div id="alertText"></div></div>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<footer>
+  <div>
+    <span>PTIT Cinema · Hệ thống đặt vé phân tán — Nhóm Phong · Hưng · Luận</span>
+    <span id="footStat">2 máy chủ · PostgreSQL nhân bản · RabbitMQ 3 nút</span>
+  </div>
+</footer>
+
+<div class="modal" id="modal"><div class="box" id="modalBox" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/qrcode.js"></script>
+<script>
+// ---------------------------------------------------------------------------------------------
+// Dữ liệu hiển thị của phim (suất chiếu, ghế, giá vé đều lấy từ hệ thống qua API)
+const MOVIES = {
+  'Mắt Bão': { genre: 'Hành động · Thảm hoạ', minutes: 128, age: 'T13', tag: 'Bom tấn', colors: ['#1f4e7a', '#0a1422'],
+    plot: 'Một kỹ sư khí tượng phát hiện cơn bão lớn nhất thế kỷ đang đổi hướng thẳng vào thành phố ven biển, và cô chỉ còn 36 giờ để thuyết phục cả thành phố sơ tán.' },
+  'Chuyến Tàu Cuối': { genre: 'Kinh dị · Bí ẩn', minutes: 104, age: 'T16', tag: 'Kinh dị', colors: ['#5a1f2a', '#120709'],
+    plot: 'Chuyến tàu đêm Bắc – Nam bất ngờ dừng giữa đèo Hải Vân. Khi đèn bật sáng trở lại, một hành khách trong toa số 7 đã biến mất không dấu vết.' },
+  'Thành Phố Không Ngủ': { genre: 'Tâm lý · Lãng mạn', minutes: 117, age: 'T13', tag: 'Lãng mạn', colors: ['#5b2a6e', '#120a1a'],
+    plot: 'Hai người lạ lỡ chuyến xe buýt đêm cuối cùng ở Sài Gòn và quyết định cùng nhau đi bộ qua thành phố cho tới khi trời sáng.' },
+  'Mùa Hè Ở Hội An': { genre: 'Gia đình · Hài', minutes: 96, age: 'P', tag: 'Gia đình', colors: ['#a3601b', '#2a1405'],
+    plot: 'Ba anh em bất đắc dĩ phải về quê ngoại trông tiệm đèn lồng suốt mùa hè, và tiệm sắp bị bán nếu họ không cứu được nó.' },
+};
+// Giá mặc định chỉ dùng khi server chưa trả cấu hình giá (bản cũ); giá thật do server tính khi đặt vé
+const DEFAULT_PRICE = { priceNormal: 85000, priceVip: 110000, vipRows: 'EF' };
+const MAX_SEATS = 6;
+const NODE_LABEL = { node1: 'Máy 1', node2: 'Máy 2' };
+const STATUS_LABEL = { CONFIRMED: 'Đã xác nhận', CANCELLED: 'Đã huỷ' };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Chế độ demo (?demo=1 bật, ?demo=0 tắt, nhớ trong trình duyệt): hiện máy chủ phục vụ + thông báo kỹ thuật
+const DEMO = (() => {
+  const q = new URLSearchParams(location.search).get('demo');
+  try {
+    if (q === '1') localStorage.setItem('ptit-demo', '1');
+    if (q === '0') localStorage.removeItem('ptit-demo');
+    return localStorage.getItem('ptit-demo') === '1';
+  } catch { return q === '1'; }
+})();
+document.body.classList.toggle('demo', DEMO);
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
+const meta = (name) => MOVIES[name] || { genre: 'Phim', minutes: 110, age: 'P', tag: 'Phim', colors: ['#444', '#111'], plot: '' };
+const priceCfg = (st) => ({ ...DEFAULT_PRICE, ...Object.fromEntries(Object.entries(st || {}).filter(([k, v]) => k in DEFAULT_PRICE && v)) });
+const isVip = (st, code) => priceCfg(st).vipRows.includes(code[0]);
+const seatPrice = (st, code) => (isVip(st, code) ? priceCfg(st).priceVip : priceCfg(st).priceNormal);
+const today = () => new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
+const VN_TZ = { timeZone: 'Asia/Ho_Chi_Minh' };
+const dayKey = (d) => new Date(d).toLocaleDateString('en-CA', VN_TZ); // yyyy-mm-dd
+// dd/mm theo giờ Việt Nam (tự ghép, vì định dạng ngày/tháng của locale khác nhau giữa các trình duyệt)
+const shortDate = (iso) => { if (!iso) return ''; const k = dayKey(iso); return `${k.slice(8, 10)}/${k.slice(5, 7)}`; };
+const longDate = (iso) => (iso ? new Date(iso).toLocaleDateString('vi-VN', { ...VN_TZ, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }) : today());
+function dayLabel(key) {
+  const d = new Date(`${key}T12:00:00+07:00`);
+  const dm = shortDate(d);
+  if (key === dayKey(Date.now())) return `Hôm nay · ${dm}`;
+  if (key === dayKey(Date.now() + 86_400_000)) return `Ngày mai · ${dm}`;
+  const wd = d.toLocaleDateString('vi-VN', { ...VN_TZ, weekday: 'long' });
+  return `${wd[0].toUpperCase()}${wd.slice(1)} · ${dm}`;
+}
+// Mã QR của vé (nhân viên quét để soát vé). Lỗi thư viện thì chỉ hiện mã chữ.
+function qrSvg(text) {
+  try {
+    const q = qrcode(0, 'M'); q.addData(String(text)); q.make();
+    return `<div class="qr" role="img" aria-label="Mã QR của vé">${q.createSvgTag({ cellSize: 3, margin: 2, scalable: true })}</div>`;
+  } catch { return ''; }
+}
+const serverMsg = (data) => (Array.isArray(data?.message) ? data.message.join('. ') : data?.message) || '';
+
+// ---------------------------------------------------------------------------------------------
+// Gọi API qua bộ cân bằng tải; ghi lại máy nào đã phục vụ (hiển thị ở chế độ demo)
+let downSince = null;
+async function api(path, opts = {}) {
+  const t0 = performance.now();
+  let res;
+  try {
+    res = await fetch(path, { cache: 'no-store', ...opts, headers: { 'Content-Type': 'application/json' } });
+  } catch {
+    setAlert('err', 'Không kết nối được tới hệ thống. Kiểm tra kết nối mạng — trang sẽ tự thử lại.');
+    $('srvDot').className = 'dot bad';
+    downSince ??= Date.now();
+    return { status: 0, data: null };
+  }
+  const ms = Math.round(performance.now() - t0);
+  let data = null;
+  try { data = await res.json(); } catch {}
+  if (data?.nodeId) {
+    $('srvNode').textContent = NODE_LABEL[data.nodeId] || data.nodeId;
+    $('srvHost').textContent = ` · ${ms} ms`;
+  }
+  if (res.status >= 500 || data?.success === false) {
+    downSince ??= Date.now();
+    $('srvDot').className = 'dot bad';
+    setAlert('warn', DEMO
+      ? 'Hệ thống đang chuyển sang máy chủ dự phòng — dữ liệu của bạn an toàn, vui lòng thử lại sau vài giây.'
+      : 'Hệ thống đang bận, vui lòng thử lại sau vài giây. Vé đã đặt của bạn vẫn an toàn.');
+  } else {
+    $('srvDot').className = 'dot ok';
+    if (downSince) {
+      const sec = Math.round((Date.now() - downSince) / 1000);
+      toast(DEMO ? `Hệ thống đã hoạt động trở lại sau ${sec} giây` : 'Hệ thống đã hoạt động bình thường trở lại');
+      downSince = null;
+    }
+    setAlert(null);
+  }
+  return { status: res.status, data, ms };
+}
+
+function setAlert(kind, text) {
+  $('alert').className = 'alert' + (kind ? ' show' : '') + (kind === 'err' ? ' err' : '');
+  $('alertText').textContent = text || '';
+}
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3800);
+}
+
+// Vé đã đặt được lưu trong trình duyệt này; trạng thái thật được kiểm tra lại với hệ thống
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem('ptit-cinema-tickets') || '[]'); } catch { return []; } },
+  add(list) {
+    const old = store.get();
+    const fresh = list.filter((t) => !old.some((x) => x.bookingId === t.bookingId));
+    try { localStorage.setItem('ptit-cinema-tickets', JSON.stringify([...fresh, ...old].slice(0, 50))); } catch {}
+  },
+  profile() { try { return JSON.parse(localStorage.getItem('ptit-cinema-profile') || 'null') || { name: localStorage.getItem('ptit-cinema-name') || '', email: '' }; } catch { return { name: '', email: '' }; } },
+  setProfile(p) { try { localStorage.setItem('ptit-cinema-profile', JSON.stringify(p)); } catch {} },
+};
+
+// Danh sách suất chiếu (id -> giờ, phòng, phim) dùng chung cho trang chủ và trang vé
+let showtimeIndex = {};
+async function loadShowtimes() {
+  const r = await api('/showtimes');
+  const list = r.data?.showtimes || [];
+  if (list.length) showtimeIndex = Object.fromEntries(list.map((s) => [s.id, s]));
+  return { ...r, list };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Router theo hash: #/  ·  #/suat/<id>  ·  #/ve
+let pollTimer = null, retryTimer = null;
+function route() {
+  clearTimeout(pollTimer);
+  clearTimeout(retryTimer);
+  if (cur?.es) { cur.es.close(); cur.es = null; }
+  if (checkout && !checkout.paying) cancelCheckout('Đã huỷ giữ ghế.');
+  closeModal(false);
+  const h = location.hash.replace(/^#/, '') || '/';
+  const m = h.match(/^\/suat\/([\w-]+)/);
+  document.querySelectorAll('nav a').forEach((a) => {
+    const on = a.dataset.nav === (h.startsWith('/ve') ? 'tickets' : m ? '' : 'home');
+    a.classList.toggle('active', on);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  });
+  window.scrollTo(0, 0);
+  if (m) return showtimePage(m[1]);
+  if (h.startsWith('/ve')) return ticketsPage();
+  return homePage();
+}
+window.addEventListener('hashchange', route);
+const onHome = () => /^\/?$/.test(location.hash.replace(/^#/, ''));
+
+function poster(name, big) {
+  const mv = meta(name);
+  return `<div class="poster" aria-hidden="true" style="background:linear-gradient(160deg, ${mv.colors[0]}, ${mv.colors[1]})${big ? ';width:120px;font-size:15px' : ''}">
+    <span class="age">${mv.age}</span><small>${esc(mv.tag)}</small>${esc(name)}</div>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+let selectedDay = null;
+async function homePage(attempt = 0) {
+  if (!attempt) {
+    $('view').innerHTML = `
+      <section class="hero">
+        <h1>Lịch chiếu</h1>
+        <p>Chọn ngày, suất chiếu và ghế. Ghế được giữ cho bạn 5 phút để thanh toán; sơ đồ ghế cập nhật trực tiếp khi người khác đặt.</p>
+      </section>
+      <div class="days" id="days" role="tablist" aria-label="Chọn ngày chiếu"></div>
+      <div class="movies" id="movies" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></div>`;
+  }
+  const { list } = await loadShowtimes();
+  if (!onHome()) return;
+  if (!list.length) {
+    // Tự thử lại (thưa dần) thay vì bắt người dùng bấm
+    const wait = Math.min(5 * (attempt + 1), 30);
+    $('movies').innerHTML = `<div class="empty">Chưa tải được lịch chiếu. Đang tự thử lại sau ${wait} giây…<br><br><button class="btn ghost" onclick="route()">Thử lại ngay</button></div>`;
+    retryTimer = setTimeout(() => { if (onHome()) homePage(attempt + 1); }, wait * 1000);
+    return;
+  }
+  // Server chỉ trả các suất CHƯA bắt đầu; nhóm theo ngày chiếu (giờ Việt Nam)
+  const byDay = {};
+  list.forEach((s) => (byDay[dayKey(s.startsAt)] ||= []).push(s));
+  const days = Object.keys(byDay).sort();
+  if (!days.includes(selectedDay)) selectedDay = days[0];
+  $('days').innerHTML = days.map((d) => `<button role="tab" aria-selected="${d === selectedDay}" data-day="${d}">${esc(dayLabel(d))}</button>`).join('');
+  $('days').onclick = (e) => {
+    const b = e.target.closest('button[data-day]');
+    if (b) { selectedDay = b.dataset.day; renderMovies(byDay[selectedDay]); $('days').querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', x === b)); }
+  };
+  renderMovies(byDay[selectedDay]);
+}
+
+function renderMovies(list) {
+  const byMovie = {};
+  list.forEach((s) => (byMovie[s.movieName] ||= []).push(s));
+  $('movies').removeAttribute('aria-busy');
+  $('movies').innerHTML = Object.entries(byMovie).map(([name, shows]) => {
+    const mv = meta(name);
+    return `<article class="movie" aria-labelledby="mv-${esc(shows[0].id)}">
+      ${poster(name)}
+      <div>
+        <h3 id="mv-${esc(shows[0].id)}">${esc(name)}</h3>
+        <div class="meta"><span>${esc(mv.genre)}</span><span>${mv.minutes} phút</span><span>${mv.age}</span><span>${esc(shows[0].room)}</span></div>
+        <p>${esc(mv.plot)}</p>
+        <div class="times">${shows.map((s) => `
+          <a class="time ${s.availableSeats ? '' : 'full'}" href="#/suat/${encodeURIComponent(s.id)}" ${s.availableSeats ? '' : 'aria-disabled="true" tabindex="-1"'}
+             aria-label="Suất ${esc(s.showTime)} ${esc(shortDate(s.startsAt))}, ${s.availableSeats ? `còn ${s.availableSeats} trên ${s.totalSeats} ghế, giá từ ${money(priceCfg(s).priceNormal)}` : 'hết vé'}">
+            <b>${esc(s.showTime)}</b>
+            <small class="left ${s.availableSeats < 10 ? 'low' : ''}">${s.availableSeats ? `Còn ${s.availableSeats}/${s.totalSeats} ghế` : 'Hết vé'}</small>
+          </a>`).join('')}
+        </div>
+      </div>
+    </article>`;
+  }).join('') || '<div class="empty">Không còn suất chiếu nào trong ngày này.</div>';
+}
+
+// ---------------------------------------------------------------------------------------------
+let cur = null; // { id, showtime, seats: Map(code -> seat), selected: Set(code), busy, sig, hold: Set(code) đang giữ cho mình }
+
+async function showtimePage(id) {
+  cur = { id, showtime: null, seats: new Map(), selected: new Set(), busy: false, sig: '', live: false };
+  $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="skeleton" aria-busy="true"></div>`;
+  connectLive(cur);
+  await loadSeats(true);
+}
+
+// Cập nhật trực tiếp bằng Server-Sent Events: server báo "ghế đã đổi" thì mới tải lại sơ đồ.
+// Không có SSE (trình duyệt cũ / server tắt Redis) thì tự quay về hỏi định kỳ mỗi 3 giây.
+function connectLive(me) {
+  if (!('EventSource' in window)) return;
+  const es = new EventSource(`/showtimes/${encodeURIComponent(me.id)}/events`);
+  me.es = es;
+  es.addEventListener('ready', () => { me.live = true; if (cur === me && $('live')) renderSeats(); });
+  es.addEventListener('seats', () => {
+    if (cur !== me) return es.close();
+    clearTimeout(me.debounce);
+    me.debounce = setTimeout(() => loadSeats(false), 150); // gom nhiều thay đổi liên tiếp thành một lần tải
+  });
+  es.onerror = () => { me.live = false; if (es.readyState === EventSource.CLOSED) me.es = null; };
+}
+
+const sortSeats = (a, b) => a.seatCode[0].localeCompare(b.seatCode[0]) || parseInt(a.seatCode.slice(1)) - parseInt(b.seatCode.slice(1));
+
+async function loadSeats(first) {
+  const me = cur;
+  // Một lượt tải tại một thời điểm (SSE và hỏi định kỳ có thể cùng kích hoạt)
+  if (me.loading) { me.again = true; return; }
+  me.loading = true;
+  clearTimeout(pollTimer);
+  const { status, data } = await api(`/movies/${encodeURIComponent(me.id)}`).finally(() => { me.loading = false; });
+  if (cur !== me) return;
+  if (me.again) { me.again = false; return loadSeats(first); }
+  if (data?.showtime && data.seats) {
+    const next = new Map(data.seats.slice().sort(sortSeats).map((s) => [s.seatCode, s]));
+    if (!first && !me.busy) { // đang đặt vé thì ghế đổi trạng thái là do chính mình
+      for (const [code, s] of next) {
+        if (s.status !== 'available' && me.seats.get(code)?.status === 'available' && !me.hold?.has(code)) {
+          if (me.selected.delete(code)) toast(`Ghế ${code} vừa được người khác đặt — đã bỏ khỏi lựa chọn của bạn`);
+          me.flash = (me.flash || new Set()).add(code);
+        }
+      }
+    }
+    me.showtime = data.showtime;
+    me.seats = next;
+    if (first) renderBooking(); else renderSeats();
+  } else if (first) {
+    const text = status === 404 ? 'Suất chiếu này không còn tồn tại.' : 'Chưa tải được sơ đồ ghế — trang sẽ tự thử lại.';
+    $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="empty">${esc(text)}<br><br><button class="btn ghost" onclick="route()">Thử lại ngay</button></div>`;
+    if (status !== 404) pollTimer = setTimeout(() => { if (cur === me) loadSeats(true); }, 5000);
+    return;
+  }
+  // Có SSE: chỉ hỏi lại thưa (20 s) để phòng lỡ sự kiện; không có SSE: hỏi mỗi 3 s. Tab ẩn thì chờ tới khi hiện lại.
+  pollTimer = setTimeout(function tick() {
+    if (cur !== me) return;
+    if (document.hidden) { pollTimer = setTimeout(tick, 3000); return; }
+    loadSeats(false);
+  }, me.live ? 20000 : 3000);
+}
+
+function renderBooking() {
+  const st = cur.showtime, mv = meta(st.movieName), cfg = priceCfg(st);
+  const profile = store.profile();
+  $('view').innerHTML = `
+    <a class="back" href="#/">← Tất cả phim</a>
+    <div class="booking">
+      <section class="panel" aria-labelledby="pickTitle">
+        <h2 id="pickTitle">Chọn ghế</h2>
+        <div class="screen" aria-hidden="true">MÀN HÌNH</div>
+        <div class="seats" id="seats" role="group" aria-label="Sơ đồ ghế, màn hình ở phía trên"></div>
+        <div class="legend">
+          <span><i style="background:var(--seat)"></i>Thường ${money(cfg.priceNormal)}</span>
+          ${cfg.vipRows ? `<span><i style="background:var(--seat-vip)"></i>VIP (hàng ${esc(cfg.vipRows.split('').join(', '))}) ${money(cfg.priceVip)}</span>` : ''}
+          <span><i style="background:var(--red);box-shadow:0 0 0 2px #fff inset"></i>Đang chọn</span>
+          <span><i style="background:repeating-linear-gradient(135deg,#2a2431 0 3px,#1f1b25 3px 6px);border:1px dashed #4b4356">⏳</i>Đang được giữ</span>
+          <span><i style="background:var(--seat-sold);border:1px dashed #3e3746;color:#6f6679">✕</i>Đã bán</span>
+        </div>
+        <div class="live" id="live" aria-live="polite"></div>
+      </section>
+      <aside class="panel sum" aria-labelledby="sumTitle">
+        <div style="display:flex;gap:14px">${poster(st.movieName, true)}
+          <div><h3 id="sumTitle">${esc(st.movieName)}</h3><div class="muted" style="font-size:13px">${esc(mv.genre)} · ${mv.minutes} phút</div></div>
+        </div>
+        <dl>
+          <dt>Suất chiếu</dt><dd><b>${esc(st.showTime)}</b> · ${esc(longDate(st.startsAt))}</dd>
+          <dt>Phòng</dt><dd>${esc(st.room)}</dd>
+          <dt>Ghế</dt><dd><div class="chips" id="chips"><span class="muted">Chưa chọn</span></div></dd>
+        </dl>
+        <div class="total"><span>Tổng cộng</span><b id="total" aria-live="polite">0 đ</b></div>
+        <label for="name">Họ tên người nhận vé</label>
+        <input id="name" maxlength="100" placeholder="Ví dụ: Nguyễn Văn An" autocomplete="name" value="${esc(profile.name)}">
+        <label for="email">Email nhận vé</label>
+        <input id="email" type="email" maxlength="254" placeholder="ban@example.com" autocomplete="email" inputmode="email" value="${esc(profile.email)}" aria-describedby="emailErr">
+        <div class="field-err" id="emailErr" aria-live="polite"></div>
+        <button class="btn" id="bookBtn" disabled>Chọn ghế để đặt vé</button>
+        <div class="msg" id="msg" role="alert"></div>
+        <div class="hint">Tối đa ${MAX_SEATS} ghế mỗi lần. Ghế được giữ cho bạn 5 phút để thanh toán (được giữ hết hoặc không ghế nào). Sau khi thanh toán, vé được gửi tới email trên.</div>
+      </aside>
+    </div>`;
+  $('name').addEventListener('input', updateSummary);
+  $('email').addEventListener('input', () => { $('email').removeAttribute('aria-invalid'); $('emailErr').textContent = ''; updateSummary(); });
+  $('email').addEventListener('blur', () => {
+    const v = $('email').value.trim();
+    if (v && !EMAIL_RE.test(v)) { $('email').setAttribute('aria-invalid', 'true'); $('emailErr').textContent = 'Email chưa đúng định dạng'; }
+  });
+  $('bookBtn').addEventListener('click', book);
+  // Một trình nghe cho cả sơ đồ (ghế được vẽ lại khi cập nhật trực tiếp)
+  $('seats').addEventListener('click', (e) => { const b = e.target.closest('.seat'); if (b && !b.disabled) toggleSeat(b.dataset.code); });
+  renderSeats();
+}
+
+function renderSeats() {
+  const sig = [...cur.seats.values()].map((s) => s.status[0]).join('') + '|' + [...cur.selected].sort().join() + '|' + cur.busy + '|' + [...(cur.hold || [])].join();
+  // Không có gì thay đổi -> không vẽ lại (giữ vị trí focus cho người dùng bàn phím / trình đọc màn hình)
+  if (sig !== cur.sig || cur.flash) {
+    cur.sig = sig;
+    const focused = document.activeElement?.closest?.('.seat')?.dataset.code;
+    const rows = {};
+    for (const s of cur.seats.values()) (rows[s.seatCode[0]] ||= []).push(s);
+    $('seats').innerHTML = Object.entries(rows).map(([r, list]) => `<div class="row"><span class="lbl" aria-hidden="true">${r}</span>${list.map((s, i) => {
+      const held = s.status === 'held', sold = s.status !== 'available', sel = cur.selected.has(s.seatCode), vip = isVip(cur.showtime, s.seatCode);
+      const mine = held && cur.hold?.has(s.seatCode);
+      const cls = ['seat', vip && 'vip', held ? 'held' : sold && 'sold', sel && !sold && 'sel', cur.flash?.has(s.seatCode) && 'flash'].filter(Boolean).join(' ');
+      const label = `Ghế ${s.seatCode}${vip ? ' VIP' : ''}, ${mine ? 'đang giữ cho bạn' : held ? 'đang được người khác giữ' : sold ? 'đã bán' : `${sel ? 'đang chọn' : 'còn trống'}, ${money(seatPrice(cur.showtime, s.seatCode))}`}`;
+      return `${i === Math.ceil(list.length / 2) ? '<span class="gap" aria-hidden="true"></span>' : ''}<button class="${cls}" data-code="${esc(s.seatCode)}" ${sold || cur.busy ? 'disabled' : ''} ${sold ? '' : `aria-pressed="${sel}"`} aria-label="${esc(label)}" title="${esc(label)}">${held ? '⏳' : sold ? '✕' : esc(s.seatCode.slice(1))}</button>`;
+    }).join('')}<span class="lbl" aria-hidden="true">${r}</span></div>`).join('');
+    cur.flash = null;
+    if (focused) $('seats').querySelector(`[data-code="${CSS.escape(focused)}"]:not(:disabled)`)?.focus();
+  }
+  const free = [...cur.seats.values()].filter((s) => s.status === 'available').length;
+  $('live').innerHTML = `<span class="dot ok" style="display:inline-block;margin-right:6px" aria-hidden="true"></span>${cur.live ? 'Cập nhật trực tiếp' : 'Tự cập nhật mỗi 3 giây'} · còn <b>${free}</b>/${cur.seats.size} ghế trống`;
+  updateSummary();
+}
+
+function toggleSeat(code) {
+  cur.orphanAck = null;
+  if (cur.selected.has(code)) cur.selected.delete(code);
+  else if (cur.selected.size >= MAX_SEATS) return toast(`Mỗi lần đặt tối đa ${MAX_SEATS} ghế`);
+  else cur.selected.add(code);
+  $('msg').className = 'msg';
+  renderSeats();
+}
+
+// Quy tắc của rạp: không để trống MỘT ghế lẻ kẹp giữa ghế mình chọn và ghế đã bán / mép dãy / lối đi
+function orphanSeats() {
+  const rows = {};
+  for (const s of cur.seats.values()) (rows[s.seatCode[0]] ||= []).push(s);
+  const bad = [];
+  for (const list of Object.values(rows)) {
+    const half = Math.ceil(list.length / 2);
+    for (const block of [list.slice(0, half), list.slice(half)]) {
+      const taken = block.map((s) => s.status !== 'available' || cur.selected.has(s.seatCode));
+      const mine = block.map((s) => cur.selected.has(s.seatCode));
+      block.forEach((s, i) => {
+        if (taken[i]) return;
+        const left = i === 0 || taken[i - 1], right = i === block.length - 1 || taken[i + 1];
+        if (left && right && (mine[i - 1] || mine[i + 1])) bad.push(s.seatCode);
+      });
+    }
+  }
+  return bad;
+}
+
+function updateSummary() {
+  const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
+  const sum = codes.reduce((t, c) => t + seatPrice(cur.showtime, c), 0);
+  $('chips').innerHTML = codes.length ? codes.map((c) => `<span class="chip">${esc(c)}</span>`).join('') : '<span class="muted">Chưa chọn</span>';
+  $('total').textContent = money(sum);
+  const name = $('name').value.trim(), email = $('email').value.trim();
+  const btn = $('bookBtn');
+  btn.disabled = cur.busy || !codes.length || !name || !EMAIL_RE.test(email);
+  btn.classList.toggle('warn', !!cur.orphanAck);
+  btn.textContent = cur.busy ? 'Đang giữ ghế…'
+    : !codes.length ? 'Chọn ghế để đặt vé'
+    : !name ? 'Nhập họ tên để đặt vé'
+    : !EMAIL_RE.test(email) ? 'Nhập email để nhận vé'
+    : cur.orphanAck ? `Vẫn tiếp tục · ${codes.length} vé · ${money(sum)}`
+    : `Tiếp tục thanh toán · ${money(sum)}`;
+}
+
+function showMsg(kind, html) {
+  $('msg').className = `msg show ${kind}`;
+  $('msg').innerHTML = html;
+}
+
+async function book() {
+  const userName = $('name').value.trim(), email = $('email').value.trim();
+  const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
+  if (!userName || !EMAIL_RE.test(email) || !codes.length || cur.busy) return;
+
+  // Cảnh báo ghế lẻ: bấm lần nữa để vẫn đặt (có lúc không tránh được, ví dụ hàng gần kín)
+  const orphans = orphanSeats();
+  const key = codes.join(',');
+  if (orphans.length && cur.orphanAck !== key) {
+    cur.orphanAck = key;
+    showMsg('warn', `Lựa chọn này để trống ghế lẻ <b>${orphans.map(esc).join(', ')}</b> — ghế đó sẽ khó bán cho người khác. Nên chọn sát vào hoặc chọn thêm ghế đó. Bấm nút lần nữa nếu vẫn muốn đặt.`);
+    updateSummary();
+    return;
+  }
+
+  store.setProfile({ name: userName, email });
+  cur.busy = true;
+  cur.orphanAck = null;
+  $('msg').className = 'msg';
+  renderSeats();
+  // Bước 1: GIỮ CHỖ cả đơn (được hết hoặc không ghế nào) trong vài phút để thanh toán.
+  // requestId là khoá idempotency: gửi lại khi mạng chập chờn / failover nhận lại đúng đơn giữ chỗ cũ
+  const requestId = cur.pendingRequest?.key === key ? cur.pendingRequest.id : newRequestId();
+  cur.pendingRequest = { key, id: requestId };
+  const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, email, requestId });
+  let r = await api('/holds', { method: 'POST', body });
+  for (let i = 0; i < 2 && (r.status >= 500 || r.status === 0); i++) {
+    await new Promise((ok) => setTimeout(ok, 2500));
+    r = await api('/holds', { method: 'POST', body });
+  }
+  cur.busy = false;
+  if (r.status === 201 && r.data?.holdId && r.data.status === 'HELD') {
+    openCheckout(r.data, email);
+  } else if (r.status === 201 && r.data?.status === 'CONFIRMED') {
+    cur.pendingRequest = null; // đơn này đã thanh toán xong ở lần trước
+    showMsg('ok', 'Đơn này đã được thanh toán trước đó — xem vé ở mục “Vé của tôi”.');
+  } else if (r.status === 409) {
+    cur.pendingRequest = null;
+    const taken = codes.filter((c) => new RegExp(`\\b${c}\\b`).test(serverMsg(r.data)));
+    taken.forEach((c) => cur.selected.delete(c));
+    showMsg('err', `${taken.length ? `Ghế <b>${taken.map(esc).join(', ')}</b> vừa có người đặt hoặc đang được giữ.` : 'Một số ghế vừa có người đặt.'} Chưa có ghế nào bị giữ — vui lòng chọn lại.`);
+  } else if (r.status >= 500 || r.status === 0) {
+    showMsg('err', 'Hệ thống đang bận nên chưa giữ được ghế. Lựa chọn của bạn vẫn còn trên trang — bấm lại sau vài giây (sẽ không bị giữ trùng).');
+  } else if (r.status === 429) {
+    showMsg('err', 'Bạn thao tác hơi nhanh, vui lòng thử lại sau vài giây.');
+  } else if (r.status === 404) {
+    cur.pendingRequest = null;
+    showMsg('err', 'Suất chiếu này không còn tồn tại.');
+  } else {
+    cur.pendingRequest = null;
+    showMsg('err', esc(serverMsg(r.data) || 'Không giữ được ghế, vui lòng kiểm tra lại thông tin.'));
+  }
+  clearTimeout(pollTimer);
+  await loadSeats(false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bước 2: THANH TOÁN trong thời gian giữ chỗ (đếm ngược theo số giây server trả về, không theo đồng hồ máy khách)
+const PAY_METHODS = [
+  { id: 'ewallet', label: 'Ví điện tử' },
+  { id: 'card', label: 'Thẻ ngân hàng / thẻ quốc tế' },
+  { id: 'bank', label: 'Chuyển khoản' },
+];
+let checkout = null; // { hold, email, deadline, timer, paying }
+
+function openCheckout(hold, email) {
+  closeCheckoutTimer();
+  checkout = { hold, email, deadline: performance.now() + hold.holdRemainingSeconds * 1000, paying: false };
+  cur.hold = new Set(hold.seats.map((s) => s.seatCode));
+  const st = cur.showtime;
+  openModal(`
+    <h2 id="modalTitle">Thanh toán</h2>
+    <p class="muted" style="margin-top:-6px">Ghế đang được giữ cho bạn. Hoàn tất thanh toán trước khi hết giờ, nếu không ghế sẽ tự trả lại.</p>
+    <div class="countdown" id="countdown" role="timer" aria-live="off"></div>
+    <dl class="co-list">
+      <dt>Phim</dt><dd><b>${esc(hold.movieName || st.movieName)}</b></dd>
+      <dt>Suất</dt><dd>${esc(st.showTime)} · ${esc(shortDate(st.startsAt))} · ${esc(st.room)}</dd>
+      ${hold.seats.map((s) => `<dt>Ghế ${esc(s.seatCode)}</dt><dd>${money(s.price)}</dd>`).join('')}
+      <dt class="co-total">Tổng cộng</dt><dd class="co-total">${money(hold.totalPrice)}</dd>
+    </dl>
+    <fieldset class="paymethods">
+      <legend>Phương thức thanh toán</legend>
+      ${PAY_METHODS.map((m, i) => `<label><input type="radio" name="pay" value="${m.id}" ${i === 0 ? 'checked' : ''}> ${esc(m.label)}</label>`).join('')}
+    </fieldset>
+    <div class="hint">Đây là thanh toán <b>mô phỏng</b> cho đồ án: không nhập thông tin thẻ và không trừ tiền thật.</div>
+    <div class="msg" id="coMsg" role="alert"></div>
+    <div style="display:flex;gap:10px;margin-top:6px">
+      <button class="btn ghost" id="coCancel">Huỷ giữ ghế</button>
+      <button class="btn" id="coPay" data-autofocus>Thanh toán ${money(hold.totalPrice)}</button>
+    </div>`);
+  $('coCancel').addEventListener('click', () => cancelCheckout('Đã huỷ giữ ghế. Bạn có thể chọn lại.'));
+  $('coPay').addEventListener('click', pay);
+  tickCountdown();
+  checkout.timer = setInterval(tickCountdown, 250);
+}
+
+function tickCountdown() {
+  if (!checkout) return;
+  const left = Math.max(0, Math.ceil((checkout.deadline - performance.now()) / 1000));
+  const el = $('countdown');
+  if (el) {
+    el.textContent = `Giữ ghế còn ${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+    el.classList.toggle('low', left <= 60);
+    // Trình đọc màn hình chỉ được báo ở các mốc quan trọng, không phải mỗi giây
+    if ([60, 30, 10].includes(left) && checkout.announced !== left) { checkout.announced = left; toast(`Còn ${left} giây để thanh toán`); }
+  }
+  if (left <= 0 && !checkout.paying) cancelCheckout('Hết thời gian giữ ghế — ghế đã được trả lại. Vui lòng chọn lại.', true);
+}
+
+function closeCheckoutTimer() {
+  if (checkout?.timer) clearInterval(checkout.timer);
+}
+
+// Huỷ giữ chỗ (nút Huỷ, Esc, bấm ra ngoài, hết giờ, rời trang). Server cũng tự trả ghế khi hết hạn.
+async function cancelCheckout(message, expired = false) {
+  if (!checkout || checkout.paying) return;
+  const { hold } = checkout;
+  closeCheckoutTimer();
+  checkout = null;
+  if (cur) { cur.hold = null; cur.pendingRequest = null; }
+  closeModal();
+  if (cur && $('msg')) showMsg(expired ? 'err' : 'warn', esc(message));
+  await api(`/holds/${encodeURIComponent(hold.holdId)}`, { method: 'DELETE' });
+  if (cur) { clearTimeout(pollTimer); await loadSeats(false); }
+}
+
+async function pay() {
+  if (!checkout || checkout.paying) return;
+  const method = document.querySelector('input[name="pay"]:checked')?.value || 'ewallet';
+  checkout.paying = true;
+  const btn = $('coPay');
+  btn.disabled = true; $('coCancel').disabled = true;
+  btn.textContent = 'Đang thanh toán…';
+  $('coMsg').className = 'msg';
+  const { hold, email } = checkout;
+  const url = `/holds/${encodeURIComponent(hold.holdId)}/confirm`;
+  const body = JSON.stringify({ paymentMethod: method });
+  // Gọi lại cùng holdId luôn an toàn: server không trừ tiền / không tạo vé hai lần
+  let r = await api(url, { method: 'POST', body });
+  for (let i = 0; i < 3 && (r.status >= 500 || r.status === 0); i++) {
+    await new Promise((ok) => setTimeout(ok, 2500));
+    r = await api(url, { method: 'POST', body });
+  }
+  if (!checkout) return;
+  checkout.paying = false;
+  if (r.status === 201 && r.data?.bookingId) {
+    closeCheckoutTimer();
+    checkout = null;
+    const st = cur.showtime;
+    cur.hold = null; cur.pendingRequest = null; cur.selected = new Set();
+    const done = (r.data.tickets || []).map((t) => ({ bookingId: t.bookingId, showtimeId: cur.id, seatCode: t.seatCode, movieName: st.movieName, showTime: st.showTime, startsAt: st.startsAt || r.data.startsAt, room: st.room, userName: r.data.userName, email, price: t.price, paymentRef: r.data.paymentRef, createdAt: t.createdAt, nodeId: r.data.nodeId }));
+    store.add(done);
+    closeModal(false);
+    showResult(done, email, r.data.totalPrice, r.data.paymentRef, r.data);
+    clearTimeout(pollTimer);
+    await loadSeats(false);
+  } else if (r.status === 410) {
+    closeCheckoutTimer();
+    checkout = null;
+    cur.hold = null; cur.pendingRequest = null;
+    closeModal(false);
+    showMsg('err', esc(serverMsg(r.data) || 'Hết thời gian giữ ghế. Vui lòng chọn lại.'));
+    clearTimeout(pollTimer);
+    await loadSeats(false);
+  } else {
+    btn.disabled = false; $('coCancel').disabled = false;
+    btn.textContent = `Thanh toán ${money(hold.totalPrice)}`;
+    $('coMsg').className = 'msg show err';
+    $('coMsg').textContent = r.status >= 500 || r.status === 0
+      ? 'Hệ thống đang bận. Bấm thanh toán lại — bạn sẽ không bị trừ tiền hai lần.'
+      : serverMsg(r.data) || 'Thanh toán chưa thành công, vui lòng thử lại.';
+  }
+}
+
+// Rời trang khi đang giữ ghế -> trả ghế ngay (keepalive để yêu cầu vẫn được gửi khi trang đóng)
+window.addEventListener('pagehide', () => {
+  if (checkout && !checkout.paying) fetch(`/holds/${encodeURIComponent(checkout.hold.holdId)}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+});
+
+function newRequestId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  // Trang chạy qua http://<IP> (không phải "secure context") thì không có randomUUID
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function ticketHtml(t, statusBadge = '') {
+  return `<div class="ticket">
+    <div class="main">
+      <h3>${esc(t.movieName)}</h3>
+      <div class="muted" style="font-size:13px">${esc(t.userName)}</div>
+      <div class="row2">
+        <div><span>Suất</span><b>${esc(t.showTime)}${t.startsAt ? ` · ${esc(shortDate(t.startsAt))}` : ''}</b></div>
+        <div><span>Phòng</span><b>${esc(t.room)}</b></div>
+        <div><span>Giá</span><b>${money(t.price || seatPrice(null, t.seatCode || 'A'))}</b></div>
+      </div>
+      <div class="code">Mã vé: ${esc(t.bookingId)}</div>
+      ${statusBadge}
+    </div>
+    <div class="stub"><small>GHẾ</small><b>${esc(t.seatCode)}</b>${t.bookingId ? qrSvg(t.bookingId) : ''}${DEMO ? `<small>${esc(NODE_LABEL[t.nodeId] || '')}</small>` : ''}</div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hộp thoại: giữ focus bên trong, Esc để đóng, trả focus về chỗ cũ khi đóng
+let lastFocus = null;
+function openModal(html) {
+  lastFocus = document.activeElement;
+  $('modalBox').innerHTML = html;
+  $('modal').classList.add('show');
+  ($('modalBox').querySelector('[data-autofocus]') || $('modalBox').querySelector('button, a'))?.focus();
+}
+function closeModal(restore = true) {
+  if (!$('modal').classList.contains('show')) return;
+  $('modal').classList.remove('show');
+  if (restore && lastFocus?.isConnected) lastFocus.focus();
+}
+// Đang ở bước thanh toán: Esc / bấm ra ngoài = huỷ giữ chỗ (trả ghế)
+const dismissModal = () => (checkout ? cancelCheckout('Đã huỷ giữ ghế. Bạn có thể chọn lại.') : closeModal());
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) dismissModal(); });
+document.addEventListener('keydown', (e) => {
+  if (!$('modal').classList.contains('show')) return;
+  if (e.key === 'Escape') return dismissModal();
+  if (e.key === 'Tab') {
+    const f = [...$('modalBox').querySelectorAll('button, a[href], input')];
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  }
+});
+
+function showResult(done, email, totalPrice, paymentRef, res = {}) {
+  const total = totalPrice || done.reduce((t, x) => t + (x.price || 0), 0);
+  // Chế độ demo: dữ kiện về đường đi của đơn (máy nhận, nơi ghi, thời gian)
+  const facts = DEMO ? `<div class="facts">Máy nhận đơn: <b>${esc(NODE_LABEL[res.nodeId] || res.nodeId || '?')}</b> · ghi vào CSDL chính ở <b>${esc(NODE_LABEL[res.writtenTo] || '?')}</b> · ${res.tookMs ?? '?'} ms</div>` : '';
+  openModal(`
+    <h2 id="modalTitle"><span style="color:var(--ok)" aria-hidden="true">✓</span> Đặt vé thành công</h2>
+    <p class="muted" style="margin-top:-6px">${done.length} vé · đã thanh toán ${money(total)}${paymentRef ? ` (mã giao dịch ${esc(paymentRef)})` : ''}. Email xác nhận sẽ được gửi tới <b>${esc(email)}</b> trong ít phút. Bạn cũng xem lại vé bất cứ lúc nào ở mục “Vé của tôi”.</p>
+    ${facts}
+    <div class="tickets">${done.map((t) => ticketHtml(t)).join('')}</div>
+    <div style="display:flex;gap:10px;margin-top:6px">
+      <button class="btn ghost" onclick="closeModal()">Đặt thêm</button>
+      <button class="btn" data-autofocus onclick="closeModal(false);location.hash='#/ve'">Xem vé của tôi</button>
+    </div>`);
+}
+
+// ---------------------------------------------------------------------------------------------
+const statusText = (s) => STATUS_LABEL[s] || s;
+const fmtTime = (iso) => { try { return new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }); } catch { return ''; } };
+
+async function ticketsPage() {
+  const list = store.get();
+  $('view').innerHTML = `
+    <h1>Vé của tôi</h1>
+    <p class="muted" style="margin-top:0">Vé đặt trên trình duyệt này hiện bên dưới. Đổi máy hoặc đã xoá dữ liệu trình duyệt? Nhập <b>email</b> và <b>một mã vé</b> (trong email xác nhận) để lấy lại mọi vé của bạn.</p>
+    <form class="lookup2" id="lookup" role="search">
+      <label class="sr-only" for="lkEmail">Email đặt vé</label>
+      <input id="lkEmail" type="email" placeholder="Email đặt vé" autocomplete="email" value="${esc(store.profile().email)}">
+      <label class="sr-only" for="code">Mã vé</label>
+      <input id="code" placeholder="Mã vé, ví dụ 3f2a9c1e-…" autocomplete="off">
+      <button class="btn">Tra cứu</button>
+    </form>
+    <p class="hint" style="margin:0 0 18px">Chỉ nhập mã vé (bỏ trống email) để xem nhanh một vé.</p>
+    <div id="found" aria-live="polite"></div>
+    ${list.length ? `<div class="tickets" id="mine">${list.map((t, i) => ticketHtml({ ...t, price: t.price }, `<span class="badge wait" id="b${i}">Đang kiểm tra…</span>`)).join('')}</div>`
+      : `<div class="empty">Bạn chưa đặt vé nào trên trình duyệt này.<br><br><a class="btn" href="#/">Xem phim đang chiếu</a></div>`}`;
+  if (!Object.keys(showtimeIndex).length) loadShowtimes();
+
+  $('lookup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = $('code').value.trim(), email = $('lkEmail').value.trim();
+    if (!code) return;
+    $('found').innerHTML = '<div class="msg show warn" style="margin:0 0 18px">Đang tra cứu…</div>';
+    if (email) {
+      const { status, data } = await api('/tickets/lookup', { method: 'POST', body: JSON.stringify({ email, code }) });
+      if (status === 200 && data?.tickets) {
+        const found = data.tickets.map((t) => ({ ...t, email }));
+        store.add(found.filter((t) => t.status === 'CONFIRMED'));
+        $('found').innerHTML = `<div class="msg show ok" style="margin:0 0 18px">Tìm thấy ${found.length} vé của ${esc(email)} — đã thêm vào danh sách bên dưới.</div>`;
+        setTimeout(() => { if (/^\/ve/.test(location.hash.replace(/^#/, ''))) ticketsPage(); }, 1200);
+      } else {
+        $('found').innerHTML = `<div class="msg show err" style="margin:0 0 18px">${status === 404 || status === 400 ? 'Không tìm thấy vé khớp với email và mã vé này.' : 'Hệ thống đang bận, vui lòng thử lại sau.'}</div>`;
+      }
+      return;
+    }
+    const { status, data } = await api(`/booking/${encodeURIComponent(code)}`);
+    if (status === 200 && data?.id) {
+      const st = showtimeIndex[data.showtimeId] || {};
+      const t = { bookingId: data.id, movieName: data.movieName || st.movieName || 'Vé xem phim', userName: data.userName, showTime: data.showTime || st.showTime || '—', startsAt: data.startsAt || st.startsAt, room: data.room || st.room || '—', seatCode: data.seatCode || '—', price: data.price, nodeId: data.nodeId };
+      $('found').innerHTML = `<div style="margin-bottom:22px"><div class="tickets">${ticketHtml(t, `<span class="badge ok">✓ ${esc(statusText(data.status))} · đặt lúc ${esc(fmtTime(data.createdAt))}</span>`)}</div></div>`;
+    } else {
+      $('found').innerHTML = `<div class="msg show err" style="margin:0 0 18px">${status === 404 || status === 400 ? 'Không có vé nào với mã này. Kiểm tra lại mã trong email xác nhận.' : 'Hệ thống đang bận, vui lòng thử lại sau.'}</div>`;
+    }
+  });
+
+  // Kiểm tra song song (tối đa 6 yêu cầu một lúc) thay vì lần lượt từng vé
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++;
+      const { status, data } = await api(`/booking/${encodeURIComponent(list[i].bookingId)}`);
+      const b = $(`b${i}`);
+      if (!b) return;
+      if (status === 200 && data?.status) {
+        b.className = 'badge ok';
+        b.textContent = `✓ ${statusText(data.status)}${DEMO ? ` · kiểm tra bởi ${NODE_LABEL[data.nodeId] || data.nodeId}` : ''}`;
+      } else if (status === 404) { b.className = 'badge bad'; b.textContent = 'Không còn trong hệ thống'; }
+      else { b.className = 'badge wait'; b.textContent = 'Chưa kiểm tra được (hệ thống bận)'; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
+}
+
+route();
+</script>
+</body>
+</html>

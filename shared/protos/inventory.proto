@@ -7,6 +7,13 @@ service InventoryService {
   rpc ListSeats (ListSeatsRequest) returns (SeatsResponse);
   rpc ReserveSeat (ReserveSeatRequest) returns (ReserveSeatResponse);
   rpc ResetData (ResetDataRequest) returns (ResetDataResponse);
+  rpc ListShowtimes (ListShowtimesRequest) returns (ShowtimesResponse);
+  // Giữ NHIỀU ghế trong MỘT giao dịch (được tất cả hoặc không được ghế nào)
+  rpc ReserveSeats (ReserveSeatsRequest) returns (ReserveSeatsResponse);
+  // Bước bù trừ của Saga: nhả các ghế đã giữ bởi bookingRef khi booking-service không lưu được vé
+  rpc ReleaseSeats (ReleaseSeatsRequest) returns (ReleaseSeatsResponse);
+  // Chốt đơn giữ chỗ sau khi thanh toán: held -> booked (chỉ khi chưa hết hạn)
+  rpc ConfirmSeats (ConfirmSeatsRequest) returns (ReserveSeatsResponse);
 }
 
 message GetShowtimeRequest {
@@ -18,6 +25,10 @@ message ShowtimeResponse {
   string movieName = 2;
   string room = 3;
   string showTime = 4;
+  int32 priceNormal = 5;
+  int32 priceVip = 6;
+  string vipRows = 7;
+  string startsAt = 8;
 }
 
 message SeatItem {
@@ -40,6 +51,7 @@ message ReserveSeatRequest {
   string seatId = 1;
   string showtimeId = 2;
   string userName = 3;
+  string bookingRef = 4;
 }
 
 message ReserveSeatResponse {
@@ -58,4 +70,75 @@ message ResetDataRequest {}
 message ResetDataResponse {
   bool success = 1;
   string message = 2;
+}
+
+// Trang web đặt vé: danh sách suất chiếu kèm số ghế còn trống
+message ListShowtimesRequest {}
+
+message ShowtimeSummary {
+  string id = 1;
+  string movieName = 2;
+  string room = 3;
+  string showTime = 4;
+  int32 totalSeats = 5;
+  int32 availableSeats = 6;
+  int32 priceNormal = 7;
+  int32 priceVip = 8;
+  string vipRows = 9;
+  string startsAt = 10;
+}
+
+message ShowtimesResponse {
+  repeated ShowtimeSummary showtimes = 1;
+}
+
+message ReserveSeatsRequest {
+  string showtimeId = 1;
+  repeated string seatIds = 2;
+  string userName = 3;
+  // Khoá idempotency của đơn đặt vé: gửi lại cùng bookingRef sẽ nhận lại đúng kết quả cũ
+  string bookingRef = 4;
+  // > 0: chỉ giữ chỗ (status 'held') trong số giây này để khách thanh toán
+  int32 holdSeconds = 5;
+}
+
+message ReservedSeat {
+  string seatId = 1;
+  string seatCode = 2;
+  int32 price = 3;
+}
+
+message ReserveSeatsResponse {
+  bool success = 1;
+  string message = 2;
+  string showtimeId = 3;
+  string movieName = 4;
+  repeated ReservedSeat seats = 5;
+  bool replayed = 6;
+  string processedByHost = 7;
+  string timestamp = 8;
+  string heldUntil = 9;
+  int32 holdRemainingSeconds = 10;
+  string room = 11;
+  string showTime = 12;
+  string startsAt = 13;
+}
+
+message ConfirmSeatsRequest {
+  string showtimeId = 1;
+  repeated string seatIds = 2;
+  string bookingRef = 3;
+}
+
+message ReleaseSeatsRequest {
+  string showtimeId = 1;
+  repeated string seatIds = 2;
+  string bookingRef = 3;
+  // true: chỉ nhả ghế đang 'held' (huỷ giữ chỗ), không đụng ghế đã chốt
+  bool onlyHeld = 4;
+}
+
+message ReleaseSeatsResponse {
+  bool success = 1;
+  int32 released = 2;
 }
