@@ -16,6 +16,13 @@ upstream gateway_read {
     server ${NODE2_IP}:3100 max_fails=1 fail_timeout=10s;
 }
 
+# Mã yêu cầu: client đã gửi X-Request-Id thì giữ nguyên (khoá idempotency của CHÍNH client, kể cả khi client
+# tự gửi lại), chưa có thì nginx sinh mới. Bản cũ luôn ghi đè -> mỗi lần client gửi lại thành một đơn mới.
+map $http_x_request_id $req_id {
+    "~^[A-Za-z0-9-]{8,64}$" $http_x_request_id;
+    default                 $request_id;
+}
+
 map $request_method $gateway_pool {
     GET     gateway_read;
     HEAD    gateway_read;
@@ -27,19 +34,30 @@ server {
     limit_req zone=api_limit burst=100 nodelay;
     limit_req_status 429;
 
+    # 429 kèm Retry-After để trình duyệt / client biết chờ bao lâu
+    error_page 429 = @too_many;
+    location @too_many {
+        default_type application/json;
+        add_header Retry-After 1 always;
+        return 429 '{"statusCode":429,"error":"Too Many Requests","message":"Bạn thao tác hơi nhanh, vui lòng thử lại sau 1 giây.","retryAfter":1}\n';
+    }
+
     location / {
         proxy_pass http://$gateway_pool;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header X-Real-IP $remote_addr;
         # Mã yêu cầu duy nhất, GIỮ NGUYÊN khi nginx thử lại máy kia -> gateway dùng làm khoá idempotency
-        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Request-Id $req_id;
         proxy_connect_timeout 2s;
         proxy_read_timeout 30s;
-        # Máy đang failover / mất quorum trả 503 -> thử lại ở máy còn lại. Cho phép cả POST (non_idempotent)
-        # vì đặt vé là idempotent theo X-Request-Id: lần gửi lại nhận đúng vé cũ, không bán trùng, không báo nhầm 409.
-        proxy_next_upstream error timeout http_502 http_503 http_504 non_idempotent;
+        # Chỉ chuyển sang máy kia khi máy này KHÔNG nhận được yêu cầu (error: không nối được / đứt trước khi có
+        # phản hồi) hoặc báo 502/503 (đang failover, mất quorum, quá tải). Cho phép cả POST vì đặt vé idempotent
+        # theo X-Request-Id. KHÔNG thử lại khi timeout / 504: máy đó đang làm dở và chậm vì quá tải — gửi thêm
+        # sang máy kia chỉ nhân đôi tải đúng lúc cả cụm yếu nhất (khuếch đại thử lại).
+        proxy_next_upstream error http_502 http_503 non_idempotent;
         proxy_next_upstream_tries 2;
+        proxy_next_upstream_timeout 5s;
         add_header X-Upstream $upstream_addr always;
     }
 

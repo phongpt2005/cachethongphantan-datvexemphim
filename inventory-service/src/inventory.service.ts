@@ -14,6 +14,27 @@ const MAX_HOLD_SECONDS = 900;
 const HOLD_SWEEP_MS = Number(process.env.HOLD_SWEEP_MS || 5000);
 // Số ngày mở bán trước (hôm nay + các ngày kế tiếp)
 const CATALOG_DAYS = Number(process.env.CATALOG_DAYS || 3);
+const SEATS_CACHE_TTL_S = 15;
+
+/*
+ * Cache sơ đồ ghế có SỐ THẾ HỆ + MỐC WAL (chống ghi lại dữ liệu cũ vào cache):
+ *   seats:<suất>     JSON sơ đồ ghế (15 s)
+ *   seatsgen:<suất>  số thế hệ, tăng mỗi lần ghế của suất đổi
+ *   seatslsn:<suất>  vị trí WAL (byte) của CSDL chính ngay sau lần ghi gần nhất
+ * Lượt đọc nhớ số thế hệ TRƯỚC khi đọc CSDL và chỉ ghi cache nếu số thế hệ chưa đổi (cách "lease" của memcache ở Facebook);
+ * bản sao chưa phát lại tới mốc WAL thì đọc thẳng CSDL chính (đọc được chính lần ghi vừa xong — read-your-writes).
+ */
+const INVALIDATE_LUA = `
+redis.call('INCR', KEYS[1]); redis.call('EXPIRE', KEYS[1], 86400)
+local cur = tonumber(redis.call('GET', KEYS[2]) or '0') or 0
+if tonumber(ARGV[1]) > cur then redis.call('SET', KEYS[2], ARGV[1], 'EX', 86400) end
+redis.call('DEL', KEYS[3])
+redis.call('PUBLISH', 'seats-changed', ARGV[2])
+return 1`;
+const SET_IF_GEN_LUA = `
+local g = redis.call('GET', KEYS[1]) or ''
+if g == ARGV[1] then redis.call('SET', KEYS[2], ARGV[3], 'EX', tonumber(ARGV[2])) return 1 end
+return 0`;
 
 // Ngày (yyyy-mm-dd) theo giờ Việt Nam (UTC+7, không có giờ mùa hè), cách hôm nay offsetDays ngày
 function vnDate(offsetDays: number): string {
@@ -35,7 +56,7 @@ export class InventoryService implements OnModuleInit {
   private redisRead: Redis | null = null;
 
   // Bộ đếm phục vụ demo: cache-aside hit/miss, số lần đọc ở Standby, số lần ghi ở Primary
-  private readonly stats = { cacheHits: 0, cacheMisses: 0, replicaReads: 0, primaryWrites: 0 };
+  private readonly stats = { cacheHits: 0, cacheMisses: 0, replicaReads: 0, primaryWrites: 0, staleReplicaFallbacks: 0, cacheSetsSkipped: 0 };
   // Ping Redis Master mỗi giây: máy chứa Master tắt nguồn thì TCP không báo đứt ngay
   private redisMasterAlive = false;
 
@@ -79,6 +100,7 @@ export class InventoryService implements OnModuleInit {
       this.redisWrite = new Redis({
         host: masterRedisHost,
         port: masterRedisPort,
+        password: process.env.REDIS_PASSWORD || undefined,
         lazyConnect: true,
         commandTimeout: 800, // Redis Master ở máy khác chết -> bỏ qua cache thay vì treo
         maxRetriesPerRequest: 1,
@@ -94,6 +116,7 @@ export class InventoryService implements OnModuleInit {
       this.redisRead = new Redis({
         host: localRedisHost,
         port: localRedisPort,
+        password: process.env.REDIS_PASSWORD || undefined,
         lazyConnect: true,
         commandTimeout: 800,
         maxRetriesPerRequest: 1,
@@ -231,7 +254,7 @@ export class InventoryService implements OnModuleInit {
     }
     if (this.redisWrite) {
       try {
-        await this.redisWrite.del('seats:1');
+        await this.invalidateSeats('1');
       } catch (e) {}
     }
     return { success: true, message: 'Reset data completed.' };
@@ -261,14 +284,49 @@ export class InventoryService implements OnModuleInit {
     }
 
     this.stats.cacheMisses++;
-    this.stats.replicaReads++;
-    const seats = await this.seatReadRepo.find({ where: { showtimeId }, order: { id: 'ASC' } });
-    if (this.redisWrite) {
+    // Nhớ số thế hệ + mốc WAL TRƯỚC khi đọc CSDL (đọc trên Redis Master, nơi lệnh xoá cache ghi vào)
+    let gen: string | null = null;
+    let needPos = '0';
+    let canCache = false;
+    if (this.redisWrite && masterReachable) {
       try {
-        await this.redisWrite.setex(cacheKey, 15, JSON.stringify(seats));
+        const [g, pos] = await this.redisWrite.mget(`seatsgen:${showtimeId}`, `seatslsn:${showtimeId}`);
+        gen = g ?? '';
+        needPos = pos || '0';
+        canCache = true;
+      } catch (e) {}
+    }
+
+    let seats: Seat[];
+    if (await this.replicaCaughtUp(needPos)) {
+      this.stats.replicaReads++;
+      seats = await this.seatReadRepo.find({ where: { showtimeId }, order: { id: 'ASC' } });
+    } else {
+      // Bản sao còn trễ sau lần ghi gần nhất của suất này -> đọc CSDL chính để không thấy ghế vừa bán là trống
+      this.stats.staleReplicaFallbacks++;
+      seats = await this.seatRepo.find({ where: { showtimeId }, order: { id: 'ASC' } });
+    }
+    if (canCache && this.redisWrite) {
+      try {
+        const ok = await this.redisWrite.eval(SET_IF_GEN_LUA, 2, `seatsgen:${showtimeId}`, cacheKey, gen ?? '', SEATS_CACHE_TTL_S, JSON.stringify(seats));
+        if (!ok) this.stats.cacheSetsSkipped++; // ghế vừa đổi trong lúc đọc: không ghi bản có thể đã cũ vào cache
       } catch (e) {}
     }
     return { seats };
+  }
+
+  // Bản sao đọc đã phát lại WAL tới vị trí needPos chưa (needPos = '0' -> chưa có lần ghi nào cần chờ)
+  private async replicaCaughtUp(needPos: string): Promise<boolean> {
+    if (!needPos || needPos === '0') return true;
+    try {
+      const [r] = await this.replicaDataSource.query(
+        `SELECT CASE WHEN pg_is_in_recovery() THEN pg_wal_lsn_diff(pg_last_wal_replay_lsn(), '0/0')::bigint::text END AS pos`,
+      );
+      if (r?.pos == null) return true; // kết nối "đọc" đang trỏ vào chính CSDL chính
+      return BigInt(r.pos) >= BigInt(needPos);
+    } catch (e) {
+      return false;
+    }
   }
 
   // Tương thích ngược (kịch bản demo đặt 1 ghế): bọc quanh reserveSeats với đúng 1 ghế
@@ -528,6 +586,16 @@ export class InventoryService implements OnModuleInit {
     return { success: true, released };
   }
 
+  // Đối soát: mọi ghế đang gắn mã đơn (held / booked), đọc trên CSDL CHÍNH (nguồn sự thật, không đọc bản sao trễ)
+  async listRefSeats(limit: number) {
+    const rows = await this.masterDataSource.query(
+      `SELECT id AS "seatId", showtime_id AS "showtimeId", seat_code AS "seatCode", booking_ref AS "bookingRef", status
+       FROM seats WHERE booking_ref IS NOT NULL ORDER BY showtime_id, id LIMIT $1`,
+      [Math.max(1, Math.min(Number(limit) || 20000, 50000))],
+    );
+    return { seats: rows };
+  }
+
   // Trả các ghế giữ chỗ đã quá hạn về trạng thái trống (chạy trên mọi máy; câu lệnh idempotent,
   // máy đang là Standby / mất quorum thì lệnh ghi bị chặn và được bỏ qua)
   private async sweepExpiredHolds() {
@@ -548,12 +616,16 @@ export class InventoryService implements OnModuleInit {
   // Xoá cache sơ đồ ghế + báo "ghế đã đổi" qua Redis pub/sub (API Gateway đẩy tiếp tới trình duyệt bằng SSE).
   // PUBLISH trên Redis Master được nhân bản sang Replica, nên gateway ở máy nào nghe Redis tại chỗ cũng nhận được.
   private async invalidateSeats(showtimeId: string) {
-    if (this.redisWrite) {
-      try {
-        await this.redisWrite.del(`seats:${showtimeId}`);
-        await this.redisWrite.publish('seats-changed', showtimeId);
-      } catch (e) {}
-    }
+    if (!this.redisWrite) return;
+    let pos = '0';
+    try {
+      const [r] = await this.masterDataSource.query(`SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint::text AS pos`);
+      pos = r?.pos || '0';
+    } catch (e) {}
+    try {
+      // Một lệnh nguyên tử: tăng thế hệ, nâng mốc WAL (chỉ tăng), xoá cache, báo "ghế đã đổi"
+      await this.redisWrite.eval(INVALIDATE_LUA, 3, `seatsgen:${showtimeId}`, `seatslsn:${showtimeId}`, `seats:${showtimeId}`, pos, showtimeId);
+    } catch (e) {}
   }
 
   // Demo: vai trò thật của từng kết nối CSDL / Redis (Primary hay Standby, Master hay Replica)

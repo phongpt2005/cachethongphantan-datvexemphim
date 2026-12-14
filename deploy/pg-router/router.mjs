@@ -10,8 +10,13 @@
 //
 //   ROUTES="5432=IP1:5501,IP2:5511|IP3:5503;5433=IP1:5502,IP2:5512|IP3:5504"   (sau | là witness)
 //   STATUS_PORT=8008   ->  GET /status  (JSON cho kịch bản demo)
+//   ROUTE_DIAL="IP1:5501=pg-inv-node1:5432,..."  (tuỳ chọn) đường DỮ LIỆU đi thẳng tới địa chỉ khác địa chỉ logic.
+//     Dò sức khoẻ, bỏ phiếu, báo cáo vẫn dùng địa chỉ logic (cùng đường với repmgr và lệnh isolate);
+//     chỉ kết nối của ứng dụng tới Primary đi đường ngắn. Chạy 3 nút trên 1 laptop: tránh vòng qua
+//     host.docker.internal (đo: p95 "select 1" 20+ ms) để đi thẳng mạng Docker chung (0,7 ms).
 import net from 'node:net';
 import http from 'node:http';
+import dns from 'node:dns';
 import os from 'node:os';
 import pg from 'pg';
 
@@ -42,6 +47,20 @@ const routes = (process.env.ROUTES || '').split(';').filter(Boolean).map((spec) 
 });
 
 const log = (...a) => console.log(`[pg-router] [${new Date().toISOString()}]`, ...a);
+const DIAL = Object.fromEntries((process.env.ROUTE_DIAL || '').split(',').filter((x) => x.includes('=')).map((x) => x.split('=').map((s) => s.trim())));
+
+// Tra DNS một lần rồi nhớ 30 s: mỗi kết nối ghi mới không phải chờ resolver (host.docker.internal / tên máy LAN).
+// Lỗi tra cứu -> dùng lại kết quả cũ nếu có; vòng kiểm tra 1 s vẫn tự phát hiện nút đổi địa chỉ.
+const dnsCache = new Map();
+function cachedLookup(host, opts, cb) {
+  const hit = dnsCache.get(host);
+  if (hit && Date.now() - hit.at < 30_000) return opts?.all ? cb(null, [{ address: hit.address, family: hit.family }]) : cb(null, hit.address, hit.family);
+  dns.lookup(host, { family: 4 }, (err, address, family) => {
+    if (err) return hit ? (opts?.all ? cb(null, [{ address: hit.address, family: hit.family }]) : cb(null, hit.address, hit.family)) : cb(err);
+    dnsCache.set(host, { address, family, at: Date.now() });
+    opts?.all ? cb(null, [{ address, family }]) : cb(null, address, family);
+  });
+}
 
 const client = (n, database = 'postgres') =>
   new pg.Client({ host: n.host, port: n.port, user: 'postgres', password: PASSWORD, database, connectionTimeoutMillis: TIMEOUT_MS, query_timeout: TIMEOUT_MS });
@@ -129,13 +148,36 @@ async function check(route) {
 for (const route of routes) {
   net.createServer((conn) => {
     if (!route.primary) return conn.destroy();
-    const upstream = net.connect(route.primary.port, route.primary.host);
-    const pair = { destroy: () => { conn.destroy(); upstream.destroy(); } };
+    // noDelay: giao thức Postgres gồm nhiều gói nhỏ hỏi-đáp; để Nagle bật thì proxy giữ gói chờ ACK -> mỗi lượt
+    // khứ hồi có thể thêm vài chục ms (đo trên 1 laptop: p95 "select 1" 27 ms qua router, 0,9 ms đi thẳng).
+    conn.setNoDelay(true);
+    conn.setKeepAlive(true, 10_000);
+    conn.pause();
+    const logical = route.primary;
+    const dial = (addr) => {
+      const [host, port] = [addr.slice(0, addr.lastIndexOf(':')), Number(addr.slice(addr.lastIndexOf(':') + 1))];
+      return net.connect({ port, host, lookup: cachedLookup, noDelay: true, keepAlive: true, keepAliveInitialDelay: 10_000 });
+    };
+    const pair = { up: null, destroy: () => { conn.destroy(); pair.up?.destroy(); } };
     route.sockets.add(pair);
     const done = () => { route.sockets.delete(pair); pair.destroy(); };
     conn.on('error', done).on('close', done);
-    upstream.on('error', done).on('close', done);
-    conn.pipe(upstream).pipe(conn);
+    const attach = (upstream, fallback) => {
+      pair.up = upstream;
+      let connected = false;
+      upstream.once('connect', () => {
+        connected = true;
+        upstream.on('close', done);
+        conn.pipe(upstream).pipe(conn);
+        conn.resume();
+      });
+      upstream.on('error', () => {
+        // Đường ngắn hỏng trước khi kết nối được (mạng Docker chung trục trặc) -> quay về địa chỉ logic
+        if (!connected && fallback && route.primary === logical) return attach(dial(logical.addr), null);
+        done();
+      });
+    };
+    attach(dial(DIAL[logical.addr] || logical.addr), DIAL[logical.addr] ? logical.addr : null);
   }).listen(route.listen, () => log(`${route.name}: lắng nghe :${route.listen} -> [${route.backends.map((b) => b.addr).join(', ')}] witness [${route.witnesses.map((w) => w.addr).join(', ')}]`));
 
   const loop = async () => {

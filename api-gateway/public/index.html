@@ -321,7 +321,11 @@ async function api(path, opts = {}) {
     $('srvNode').textContent = NODE_LABEL[data.nodeId] || data.nodeId;
     $('srvHost').textContent = ` · ${ms} ms`;
   }
-  if (res.status >= 500 || data?.success === false) {
+  const retryAfter = Number(res.headers.get('Retry-After')) || 0;
+  if (data?.error === 'Overloaded' || res.status === 429) {
+    // Đông khách: hệ thống vẫn chạy tốt, chỉ đang giãn nhịp nhận đơn -> không báo "chuyển máy dự phòng"
+    setAlert('warn', 'Đang rất đông khách — hệ thống tự xếp lượt và thử lại cho bạn, vui lòng đợi vài giây.');
+  } else if (res.status >= 500 || data?.success === false) {
     downSince ??= Date.now();
     $('srvDot').className = 'dot bad';
     setAlert('warn', DEMO
@@ -336,8 +340,18 @@ async function api(path, opts = {}) {
     }
     setAlert(null);
   }
-  return { status: res.status, data, ms };
+  return { status: res.status, data, ms, retryAfter };
 }
+
+// Có nên gửi lại không: mất mạng, 5xx (máy đang failover / quá tải) hoặc 429
+const shouldRetry = (r) => r.status === 0 || r.status >= 500 || r.status === 429;
+// Chờ trước lần gửi lại thứ `attempt` (0, 1, 2…): tôn trọng Retry-After của máy chủ (coi là mức tối thiểu),
+// cộng thêm khoảng ngẫu nhiên (jitter) để hàng nghìn khách không cùng gửi lại một nhịp sau sự cố
+function retryDelay(r, attempt) {
+  if (r.retryAfter > 0) return r.retryAfter * 1000 + Math.random() * 1000;
+  return 500 + Math.random() * Math.min(8000, 1000 * 2 ** (attempt + 1));
+}
+const sleepMs = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 function setAlert(kind, text) {
   $('alert').className = 'alert' + (kind ? ' show' : '') + (kind === 'err' ? ' err' : '');
@@ -675,8 +689,8 @@ async function book() {
   cur.pendingRequest = { key, id: requestId };
   const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, email, requestId });
   let r = await api('/holds', { method: 'POST', body });
-  for (let i = 0; i < 2 && (r.status >= 500 || r.status === 0); i++) {
-    await new Promise((ok) => setTimeout(ok, 2500));
+  for (let i = 0; i < 3 && shouldRetry(r); i++) {
+    await sleepMs(retryDelay(r, i));
     r = await api('/holds', { method: 'POST', body });
   }
   cur.busy = false;
@@ -788,8 +802,8 @@ async function pay() {
   const body = JSON.stringify({ paymentMethod: method });
   // Gọi lại cùng holdId luôn an toàn: server không trừ tiền / không tạo vé hai lần
   let r = await api(url, { method: 'POST', body });
-  for (let i = 0; i < 3 && (r.status >= 500 || r.status === 0); i++) {
-    await new Promise((ok) => setTimeout(ok, 2500));
+  for (let i = 0; i < 4 && shouldRetry(r); i++) {
+    await sleepMs(retryDelay(r, i));
     r = await api(url, { method: 'POST', body });
   }
   if (!checkout) return;

@@ -22,6 +22,8 @@ interface ReservedSeats {
   startsAt?: string;
 }
 
+export interface RefSeat { seatId: string; showtimeId: string; seatCode: string; bookingRef: string; status: string }
+
 const toDate = (iso?: string | null) => (iso ? new Date(iso) : null);
 const isoOrEmpty = (d?: Date | null) => (d ? new Date(d).toISOString() : '');
 
@@ -29,6 +31,7 @@ interface InventoryGrpcService {
   reserveSeats(data: { showtimeId: string; seatIds: string[]; userName: string; bookingRef: string; holdSeconds?: number }): Observable<ReservedSeats>;
   confirmSeats(data: { showtimeId: string; seatIds: string[]; bookingRef: string }): Observable<ReservedSeats>;
   releaseSeats(data: { showtimeId: string; seatIds: string[]; bookingRef: string; onlyHeld?: boolean }): Observable<{ success: boolean; released: number }>;
+  listRefSeats(data: { limit: number }): Observable<{ seats?: RefSeat[] }>;
   resetData(data: any): Observable<any>;
 }
 
@@ -43,13 +46,22 @@ const HOLD_SECONDS = Number(process.env.HOLD_SECONDS || 300);
 const OUTBOX_INTERVAL_MS = Number(process.env.OUTBOX_INTERVAL_MS || 500);
 const OUTBOX_BATCH = 50;
 const PUBLISH_TIMEOUT_MS = 3000;
+// Hợp đồng thuê một lô sự kiện outbox; relay tự dừng ở nửa thời hạn để không gửi khi đã hết quyền
+const OUTBOX_LEASE_MS = Number(process.env.OUTBOX_LEASE_MS || 30000);
+// Dự phòng khi gọi inventory: phần thời gian để lại cho gateway nhận kết quả và ghi vé
+const DEADLINE_MARGIN_MS = 150;
+
+type CommitOutcome = 'committed' | 'absent' | 'unknown';
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+// TypeORM + pg trả [rows, affected] cho UPDATE ... RETURNING, và rows cho SELECT
+const rowsOf = (r: any): any[] => (Array.isArray(r?.[0]) ? r[0] : Array.isArray(r) ? r : []);
 
 @Injectable()
 export class BookingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('BookingService');
   private readonly hostname = os.hostname();
   private readonly nodeId = process.env.NODE_ID || 'node1';
-  private inventoryGrpc: InventoryGrpcService;
+  inventoryGrpc: InventoryGrpcService;
   private relayTimer: NodeJS.Timeout | null = null;
   private relayBusy = false;
   private relayFailing = false;
@@ -87,7 +99,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
    *      -> lỗi: bước bù trừ inventory.ReleaseSeats nhả đúng các ghế của requestId này
    *   4. Outbox relay (chạy nền) đẩy sự kiện booking.confirmed sang RabbitMQ, chờ xác nhận rồi mới đánh dấu đã gửi
    */
-  async createBooking(showtimeId: string, seatIds: string[], userName: string, rawRequestId?: string, email?: string) {
+  async createBooking(showtimeId: string, seatIds: string[], userName: string, rawRequestId?: string, email?: string, budgetMs = Infinity) {
     const ids = [...new Set((seatIds || []).map((s) => String(s || '').trim()).filter(Boolean))];
     if (!ids.length) {
       throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'Chưa chọn ghế nào' });
@@ -104,7 +116,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 2. Giữ ghế (nguyên tử) bên inventory
-    const reserved = await this.reserveOrCompensate(showtimeId, ids, userName, requestId);
+    const reserved = await this.reserveOrCompensate(showtimeId, ids, userName, requestId, 0, budgetMs);
     const seats = reserved.seats || [];
 
     // 3. Lưu vé + outbox trong một giao dịch
@@ -130,15 +142,16 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     try {
       inserted = await this.dataSource.transaction((manager) => this.insertBookingsWithOutbox(manager, rows));
     } catch (err) {
-      // Lệnh COMMIT có thể đã thành công dù kết nối đứt -> kiểm tra trước khi nhả ghế
-      const committed = await this.bookingRepo.find({ where: { requestId } }).catch(() => [] as Booking[]);
-      if (committed.length !== rows.length) {
+      // Lệnh COMMIT có thể đã thành công dù kết nối đứt -> chỉ nhả ghế khi CHẮC CHẮN vé chưa được ghi
+      const outcome = await this.commitOutcome(requestId, rows.length);
+      if (outcome === 'absent') {
         await this.compensate(showtimeId, ids, requestId, `save failed: ${err?.message}`);
         throw new RpcException({
           code: status.UNAVAILABLE,
           message: 'Không lưu được vé (CSDL đang chuyển đổi). Ghế đã được nhả, vui lòng thử lại.',
         });
       }
+      if (outcome === 'unknown') throw this.outcomeUnknown(requestId, err);
     }
 
     const saved = await this.bookingRepo.find({ where: { requestId } });
@@ -147,59 +160,71 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Outbox relay: lấy sự kiện chưa gửi (FOR UPDATE SKIP LOCKED -> nhiều bản sao booking-service
-   * không gửi trùng nhau), publish và chờ RabbitMQ xác nhận, rồi mới đánh dấu sent_at.
-   * Đảm bảo "ít nhất một lần" (at-least-once); notification-service tự bỏ qua bản trùng.
+   * Outbox relay "ít nhất một lần" (at-least-once), nhiều bản sao booking-service chạy song song:
+   *   1. NHẬN một lô sự kiện bằng hợp đồng thuê ngắn: một lệnh UPDATE ... RETURNING trong giao dịch vài ms
+   *      (FOR UPDATE SKIP LOCKED -> hai bản sao không nhận trùng lô).
+   *   2. Gửi từng sự kiện sang RabbitMQ NGOÀI giao dịch, chờ publisher confirm.
+   *   3. Đánh dấu sent_at từng sự kiện đã được xác nhận.
+   * Bản cũ giữ giao dịch + khoá dòng suốt lúc chờ mạng (tới 50 × 3 s): RabbitMQ chậm là giao dịch kéo dài,
+   * giữ khoá và cản VACUUM. Bản sao chết giữa chừng -> hợp đồng hết hạn, bản khác nhận lại (notification tự bỏ bản trùng).
    */
   private async relayOutbox() {
     if (this.relayBusy) return;
     this.relayBusy = true;
+    const t0 = Date.now();
+    let claimed: { id: string; pattern: string; payload: any; created_at: Date }[] = [];
     try {
-      const sent = await this.dataSource.transaction(async (manager) => {
-        const pending: OutboxEvent[] = await manager
-          .getRepository(OutboxEvent)
-          .createQueryBuilder('e')
-          .where('e.sent_at IS NULL')
-          .orderBy('e.created_at', 'ASC')
-          .limit(OUTBOX_BATCH)
-          .setLock('pessimistic_write')
-          .setOnLocked('skip_locked')
-          .getMany();
-        let count = 0;
-        let publishError: any = null;
-        for (const ev of pending) {
-          try {
-            await lastValueFrom(
-              this.rabbitClient.emit(ev.pattern, { ...ev.payload, timestamp: new Date().toISOString() }).pipe(timeout(PUBLISH_TIMEOUT_MS)),
-              { defaultValue: undefined },
-            );
-          } catch (err) {
-            // Dừng lượt này nhưng vẫn COMMIT các sự kiện đã gửi xong, để không gửi lại chúng
-            await manager.increment(OutboxEvent, { id: ev.id }, 'attempts', 1);
-            publishError = err;
-            break;
-          }
-          await manager.update(OutboxEvent, { id: ev.id }, { sentAt: new Date() });
-          count++;
-          console.log(`[BOOKING-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Published event ${ev.pattern} user=${ev.payload.userName} booking=${ev.payload.bookingId}`);
-        }
-        return { count, publishError };
-      });
-      if (sent.publishError) throw sent.publishError;
+      claimed = rowsOf(await this.dataSource.query(
+        `UPDATE outbox_events SET locked_until = now() + make_interval(secs => $2::float8 / 1000), attempts = attempts + 1
+         WHERE id IN (SELECT id FROM outbox_events
+                      WHERE sent_at IS NULL AND (locked_until IS NULL OR locked_until < now())
+                      ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+         RETURNING id, pattern, payload, created_at`,
+        [OUTBOX_BATCH, OUTBOX_LEASE_MS],
+      )).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+
+      let done = 0;
+      for (const ev of claimed) {
+        // Gần hết hạn thuê thì dừng: phần còn lại để lượt sau (tránh gửi khi bản sao khác đã có quyền nhận lại)
+        if (Date.now() - t0 > OUTBOX_LEASE_MS / 2) break;
+        await lastValueFrom(
+          this.rabbitClient.emit(ev.pattern, { ...ev.payload, timestamp: new Date().toISOString() }).pipe(timeout(PUBLISH_TIMEOUT_MS)),
+          { defaultValue: undefined },
+        );
+        // Đã được RabbitMQ xác nhận; ghi sent_at lỗi thì sự kiện được gửi lại sau khi hết hạn thuê (vẫn đúng: ít nhất một lần)
+        await this.dataSource.query(`UPDATE outbox_events SET sent_at = now(), locked_until = NULL WHERE id = $1`, [ev.id]);
+        done++;
+        console.log(`[BOOKING-SERVICE] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Published event ${ev.pattern} user=${ev.payload?.userName} booking=${ev.payload?.bookingId}`);
+      }
+      await this.releaseLease(claimed.slice(done).map((e) => e.id), 0);
       if (this.relayFailing) this.logger.log('[OUTBOX] RabbitMQ/CSDL đã trở lại — tiếp tục gửi sự kiện');
       this.relayFailing = false;
       if (Date.now() - this.lastCleanup > 10 * 60_000) {
         this.lastCleanup = Date.now();
         await this.dataSource.query(`DELETE FROM outbox_events WHERE sent_at < now() - interval '1 day'`);
       }
-      return sent.count;
+      return done;
     } catch (err) {
+      // Gửi lỗi: trả các sự kiện chưa gửi về hàng chờ sau 2 s (không đợi hết 30 s hạn thuê)
+      await this.releaseLease(claimed.map((e) => e.id), 2000);
       if (!this.relayFailing) this.logger.warn(`[OUTBOX] Chưa gửi được sự kiện (${err?.message}) — sẽ thử lại`);
       this.relayFailing = true;
       return 0;
     } finally {
       this.relayBusy = false;
     }
+  }
+
+  // Trả hợp đồng thuê của các sự kiện CHƯA gửi (sự kiện đã có sent_at không bị đụng tới)
+  private async releaseLease(ids: string[], delayMs: number) {
+    if (!ids.length) return;
+    await this.dataSource
+      .query(
+        `UPDATE outbox_events SET locked_until = CASE WHEN $2::int > 0 THEN now() + make_interval(secs => $2::float8 / 1000) END
+         WHERE id = ANY($1) AND sent_at IS NULL`,
+        [ids, delayMs],
+      )
+      .catch(() => {}); // CSDL không trả lời -> hợp đồng tự hết hạn
   }
 
   // Ghi vé + sự kiện outbox (dùng chung cho đặt thẳng và chốt đơn giữ chỗ). Trả số vé mới ghi.
@@ -243,11 +268,65 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     return fresh.length;
   }
 
+  /**
+   * Ba kết quả của một lệnh ghi phân tán: ĐÃ ghi, CHƯA ghi, hoặc KHÔNG RÕ (CSDL không trả lời).
+   * Chỉ kết luận "chưa ghi" khi đọc được CSDL HAI lần cách nhau 1 s mà không thấy vé: một COMMIT đang dở
+   * trên kết nối vừa đứt có thể hiện ra muộn, và nhả ghế của một vé đã ghi là bán trùng ghế.
+   */
+  private async commitOutcome(requestId: string, expected: number): Promise<CommitOutcome> {
+    let absentSeen = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const n = await this.bookingRepo.count({ where: { requestId } });
+        if (n === expected) return 'committed';
+        if (n !== 0) return 'unknown';
+        if (++absentSeen >= 2) return 'absent';
+      } catch {
+        // CSDL chưa trả lời (đang failover) -> thử lại
+      }
+      await sleep(attempt === 0 ? 1000 : 500);
+    }
+    return 'unknown';
+  }
+
+  private async holdOutcome(holdId: string): Promise<CommitOutcome> {
+    let absentSeen = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        if (await this.holdRepo.count({ where: { id: holdId } })) return 'committed';
+        if (++absentSeen >= 2) return 'absent';
+      } catch {}
+      await sleep(attempt === 0 ? 1000 : 500);
+    }
+    return 'unknown';
+  }
+
+  // Không rõ đã ghi hay chưa: GIỮ NGUYÊN ghế (vẫn gắn mã đơn), báo client gửi lại cùng mã -> đường idempotent trả đúng kết quả.
+  // Client không quay lại thì job đối soát xử lý (ghế có mã đơn mà không có vé, quá hạn -> nhả).
+  private outcomeUnknown(ref: string, err: any) {
+    this.logger.warn(`[SAGA] Kết quả ghi vé requestId=${ref} CHƯA RÕ (${err?.message}) — giữ nguyên ghế, chờ client gửi lại hoặc đối soát`);
+    return new RpcException({
+      code: status.UNAVAILABLE,
+      message: 'Hệ thống đang chuyển đổi CSDL nên chưa xác nhận được vé. Vui lòng bấm lại — sẽ không bị đặt hay trừ tiền hai lần.',
+    });
+  }
+
+  // Hạn chót cho lời gọi inventory: không vượt phần thời gian gateway còn chờ (deadline lan truyền)
+  private inventoryDeadline(budgetMs: number): number {
+    const ms = Math.min(INVENTORY_DEADLINE_MS, budgetMs - DEADLINE_MARGIN_MS);
+    if (ms < 100) {
+      // Gateway sắp bỏ cuộc: không bắt đầu việc mới mà chắc chắn sẽ bị bỏ dở
+      throw new RpcException({ code: status.DEADLINE_EXCEEDED, message: 'Hết thời gian chờ trước khi kịp xử lý, vui lòng thử lại' });
+    }
+    return ms;
+  }
+
   // Gọi inventory giữ/đặt ghế; hết hạn chót hoặc mất kết nối thì nhả theo ref (inventory CÓ THỂ đã giữ ghế)
-  private async reserveOrCompensate(showtimeId: string, ids: string[], userName: string, ref: string, holdSeconds = 0): Promise<ReservedSeats> {
+  private async reserveOrCompensate(showtimeId: string, ids: string[], userName: string, ref: string, holdSeconds = 0, budgetMs = Infinity): Promise<ReservedSeats> {
+    const deadlineMs = this.inventoryDeadline(budgetMs);
     try {
       return await firstValueFrom(
-        this.inventoryGrpc.reserveSeats({ showtimeId, seatIds: ids, userName, bookingRef: ref, holdSeconds }).pipe(timeout(INVENTORY_DEADLINE_MS)),
+        this.inventoryGrpc.reserveSeats({ showtimeId, seatIds: ids, userName, bookingRef: ref, holdSeconds }).pipe(timeout(deadlineMs)),
       );
     } catch (err) {
       const timedOut = err?.name === 'TimeoutError';
@@ -266,7 +345,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   // Luồng có thanh toán (trang web): GIỮ CHỖ (có hạn) -> THANH TOÁN -> CHỐT VÉ, hoặc HUỶ / HẾT HẠN
   // ------------------------------------------------------------------------------------------
 
-  async createHold(showtimeId: string, seatIds: string[], userName: string, rawRequestId?: string, email?: string) {
+  async createHold(showtimeId: string, seatIds: string[], userName: string, rawRequestId?: string, email?: string, budgetMs = Infinity) {
     const ids = [...new Set((seatIds || []).map((s) => String(s || '').trim()).filter(Boolean))];
     if (!ids.length) {
       throw new RpcException({ code: status.INVALID_ARGUMENT, message: 'Chưa chọn ghế nào' });
@@ -281,7 +360,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Giữ ghế bên inventory (đơn HELD gửi lại -> inventory trả thời gian còn lại, hoặc giữ lại nếu vừa hết hạn mà ghế còn trống)
-    const reserved = await this.reserveOrCompensate(showtimeId, ids, userName, holdId, HOLD_SECONDS);
+    const reserved = await this.reserveOrCompensate(showtimeId, ids, userName, holdId, HOLD_SECONDS, budgetMs);
     const expiresAt = reserved.heldUntil ? new Date(reserved.heldUntil) : null;
     if (existing) {
       if (!reserved.replayed) await this.holdRepo.update({ id: holdId }, { expiresAt }).catch(() => {});
@@ -304,8 +383,13 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.holdRepo.createQueryBuilder().insert().into(Hold).values(hold).orIgnore().execute();
     } catch (err) {
-      await this.compensate(showtimeId, ids, holdId, `save hold failed: ${err?.message}`);
-      throw new RpcException({ code: status.UNAVAILABLE, message: 'Chưa giữ được ghế (CSDL đang chuyển đổi), vui lòng thử lại.' });
+      // Như ghi vé: chỉ nhả ghế khi chắc đơn giữ chỗ chưa được ghi; không rõ thì để ghế tự hết hạn giữ chỗ
+      const outcome = await this.holdOutcome(holdId);
+      if (outcome === 'absent') {
+        await this.compensate(showtimeId, ids, holdId, `save hold failed: ${err?.message}`);
+        throw new RpcException({ code: status.UNAVAILABLE, message: 'Chưa giữ được ghế (CSDL đang chuyển đổi), vui lòng thử lại.' });
+      }
+      if (outcome === 'unknown') throw this.outcomeUnknown(holdId, err);
     }
     console.log(`[BOOKING-SERVICE] [HOST: ${this.hostname}] Hold ${holdId} user=${userName} seats=${hold.seats.map((s) => s.seatCode).join(',')} còn ${reserved.holdRemainingSeconds}s`);
     return this.holdResponse(hold, reserved.holdRemainingSeconds || 0, !!reserved.replayed);
@@ -318,7 +402,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
    *   3. Ghi vé + outbox + đánh dấu đơn CONFIRMED trong một giao dịch
    *   Lỗi ở 2 -> hoàn tiền (mô phỏng); lỗi ở 3 -> trả ghế + hoàn tiền. Gọi lại cùng holdId luôn an toàn.
    */
-  async confirmHold(holdId: string, paymentMethod: string) {
+  async confirmHold(holdId: string, paymentMethod: string, budgetMs = Infinity) {
     const hold = await this.holdRepo.findOne({ where: { id: holdId } });
     if (!hold) throw new RpcException({ code: status.NOT_FOUND, message: 'Không tìm thấy đơn giữ chỗ' });
     if (hold.status === 'CONFIRMED') {
@@ -335,9 +419,13 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     const paymentRef = `PAY-${uuidv5(`pay:${holdId}`, BOOKING_NS).slice(0, 8).toUpperCase()}`;
     console.log(`[BOOKING-SERVICE] [HOST: ${this.hostname}] [PAYMENT] (mô phỏng) ${paymentMethod} ${total}đ hold=${holdId} -> ${paymentRef}`);
 
+    // Ghi nhận thanh toán vào đơn trước khi chốt ghế: nếu các bước sau "không rõ kết quả", job đối soát
+    // biết đơn này ĐÃ trả tiền và hoàn tất tiếp (ghi vé) thay vì trả ghế. CSDL không ghi được -> dừng ở đây, chưa đụng ghế.
+    await this.holdRepo.update({ id: holdId, status: 'HELD' }, { paymentMethod, paymentRef });
+
     // 2. Chốt ghế
     try {
-      await firstValueFrom(this.inventoryGrpc.confirmSeats({ showtimeId: hold.showtimeId, seatIds, bookingRef: holdId }).pipe(timeout(INVENTORY_DEADLINE_MS)));
+      await firstValueFrom(this.inventoryGrpc.confirmSeats({ showtimeId: hold.showtimeId, seatIds, bookingRef: holdId }).pipe(timeout(this.inventoryDeadline(budgetMs))));
     } catch (err) {
       if (err?.code === status.FAILED_PRECONDITION) {
         await this.holdRepo.update({ id: holdId }, { status: 'EXPIRED' }).catch(() => {});
@@ -349,10 +437,32 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 3. Ghi vé
-    const rows = hold.seats.map((s) =>
+    const rows = this.holdTickets(hold, paymentMethod, paymentRef);
+    let inserted = 0;
+    try {
+      inserted = await this.writeConfirmedHold(hold, rows, paymentMethod, paymentRef);
+    } catch (err) {
+      // Ghế lúc này đã 'booked' bên inventory: nhả nhầm khi vé thật ra đã ghi = bán trùng ghế -> chỉ nhả khi chắc chắn
+      const outcome = await this.commitOutcome(holdId, rows.length);
+      if (outcome === 'absent') {
+        await this.compensate(hold.showtimeId, seatIds, holdId, `confirm save failed: ${err?.message}`);
+        await this.holdRepo.update({ id: holdId }, { status: 'FAILED' }).catch(() => {});
+        this.logger.warn(`[PAYMENT] (mô phỏng) Hoàn ${total}đ cho ${paymentRef}: không lưu được vé`);
+        throw new RpcException({ code: status.UNAVAILABLE, message: 'Không lưu được vé (CSDL đang chuyển đổi). Đã hoàn tiền và trả ghế, vui lòng đặt lại.' });
+      }
+      // Không rõ: đơn vẫn HELD, ghế vẫn 'booked' theo mã đơn; bấm thanh toán lại cùng holdId sẽ ghi nốt vé (idempotent)
+      if (outcome === 'unknown') throw this.outcomeUnknown(holdId, err);
+    }
+    const saved = await this.bookingRepo.find({ where: { requestId: holdId } });
+    if (inserted) setImmediate(() => this.relayOutbox());
+    return this.toResponse(saved, holdId, inserted === 0);
+  }
+
+  private holdTickets(hold: Hold, paymentMethod: string, paymentRef: string): Booking[] {
+    return hold.seats.map((s) =>
       this.bookingRepo.create({
-        id: uuidv5(`${holdId}:${s.seatId}`, BOOKING_NS),
-        requestId: holdId,
+        id: uuidv5(`${hold.id}:${s.seatId}`, BOOKING_NS),
+        requestId: hold.id,
         seatId: s.seatId,
         seatCode: s.seatCode,
         movieName: hold.movieName,
@@ -369,28 +479,27 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         node: this.nodeId,
       }),
     );
-    let inserted = 0;
-    try {
-      inserted = await this.dataSource.transaction(async (manager) => {
-        const n = await this.insertBookingsWithOutbox(manager, rows);
-        await manager.update(Hold, { id: holdId }, { status: 'CONFIRMED', paymentMethod, paymentRef });
-        return n;
-      });
-    } catch (err) {
-      const committed = await this.bookingRepo.find({ where: { requestId: holdId } }).catch(() => [] as Booking[]);
-      if (committed.length !== rows.length) {
-        await this.compensate(hold.showtimeId, seatIds, holdId, `confirm save failed: ${err?.message}`);
-        await this.holdRepo.update({ id: holdId }, { status: 'FAILED' }).catch(() => {});
-        this.logger.warn(`[PAYMENT] (mô phỏng) Hoàn ${total}đ cho ${paymentRef}: không lưu được vé`);
-        throw new RpcException({ code: status.UNAVAILABLE, message: 'Không lưu được vé (CSDL đang chuyển đổi). Đã hoàn tiền và trả ghế, vui lòng đặt lại.' });
-      }
-    }
-    const saved = await this.bookingRepo.find({ where: { requestId: holdId } });
-    if (inserted) setImmediate(() => this.relayOutbox());
-    return this.toResponse(saved, holdId, inserted === 0);
   }
 
-  async releaseHold(holdId: string) {
+  // Vé + outbox + đơn CONFIRMED trong MỘT giao dịch (mã vé tất định -> ghi lại bao nhiêu lần cũng không trùng)
+  private writeConfirmedHold(hold: Hold, rows: Booking[], paymentMethod: string, paymentRef: string): Promise<number> {
+    return this.dataSource.transaction(async (manager) => {
+      const n = await this.insertBookingsWithOutbox(manager, rows);
+      await manager.update(Hold, { id: hold.id }, { status: 'CONFIRMED', paymentMethod, paymentRef });
+      return n;
+    });
+  }
+
+  // Đối soát: đơn đã trả tiền, ghế đã chốt bên inventory nhưng vé chưa ghi (kết quả "không rõ" lúc failover) -> ghi nốt
+  async completePaidHold(hold: Hold): Promise<number> {
+    const paymentRef = hold.paymentRef || `PAY-${uuidv5(`pay:${hold.id}`, BOOKING_NS).slice(0, 8).toUpperCase()}`;
+    const paymentMethod = hold.paymentMethod || 'ewallet';
+    const n = await this.writeConfirmedHold(hold, this.holdTickets(hold, paymentMethod, paymentRef), paymentMethod, paymentRef);
+    if (n) setImmediate(() => this.relayOutbox());
+    return n;
+  }
+
+  async releaseHold(holdId: string, budgetMs = Infinity) {
     const hold = await this.holdRepo.findOne({ where: { id: holdId } });
     if (!hold) throw new RpcException({ code: status.NOT_FOUND, message: 'Không tìm thấy đơn giữ chỗ' });
     if (hold.status === 'CONFIRMED') {
@@ -399,7 +508,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     if (hold.status === 'HELD') {
       // onlyHeld: không bao giờ nhả ghế đã chốt (nếu bước thanh toán đang chạy song song)
       await firstValueFrom(
-        this.inventoryGrpc.releaseSeats({ showtimeId: hold.showtimeId, seatIds: hold.seats.map((s) => s.seatId), bookingRef: holdId, onlyHeld: true }).pipe(timeout(INVENTORY_DEADLINE_MS)),
+        this.inventoryGrpc.releaseSeats({ showtimeId: hold.showtimeId, seatIds: hold.seats.map((s) => s.seatId), bookingRef: holdId, onlyHeld: true }).pipe(timeout(this.inventoryDeadline(budgetMs))),
       );
       await this.holdRepo.update({ id: holdId }, { status: 'RELEASED' });
       hold.status = 'RELEASED';

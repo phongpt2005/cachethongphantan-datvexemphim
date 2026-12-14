@@ -136,7 +136,7 @@ function shell() {
     <div class="lab">
       <div class="card full">
         <h3>Nhiều khách tranh một ghế</h3>
-        <p>N khách cùng lúc giữ <b>một</b> ghế, chia đều qua Máy 1 và Máy 2. Ghế được trả lại ngay sau khi đo. Từ khoảng 100 khách trở lên, laptop quá tải: yêu cầu vượt hạn chót 1,5 s và circuit breaker mở để từ chối nhanh. Thí nghiệm tự chờ mạch đóng lại rồi mới báo kết quả.</p>
+        <p>N khách cùng lúc giữ <b>một</b> ghế, chia đều qua Máy 1 và Máy 2. Ghế được trả lại ngay sau khi đo. Mỗi gateway chỉ cho tối đa 48 yêu cầu ghi chạy cùng lúc (bulkhead): vượt mức thì trả 503 ngay kèm Retry-After (cắt tải), nên dịch vụ phía sau không bị dồn tới quá hạn chót và circuit breaker không mở oan. Thí nghiệm tự chờ mạch đóng lại (nếu có mở) rồi mới báo kết quả.</p>
         <div class="btns">
           <select class="btn2" id="raceN"><option>10</option><option>30</option><option selected>50</option><option>100</option><option>200</option></select>
           <button class="btn2" data-race="pessimistic">Khoá bi quan</button>

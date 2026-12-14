@@ -1,10 +1,23 @@
-# Tập dượt 3 "máy" trên 1 laptop: các nút RabbitMQ gặp nhau qua mạng Docker dùng chung
+# Tập dượt 3 "máy" trên 1 laptop: các thành phần gặp nhau qua mạng Docker dùng chung moviebook-lan
+# (xem giải thích ở node1/rehearsal.yml)
 services:
   rabbitmq:
     networks:
       default:
       moviebook-lan:
         aliases: [rabbit-node2]
+  pg-inv-node2:
+    networks: [default, moviebook-lan]
+  pg-book-node2:
+    networks: [default, moviebook-lan]
+  pg-router:
+    networks: [default, moviebook-lan]
+    environment:
+      ROUTE_DIAL: ${NODE1_IP}:5501=pg-inv-node1:5432,${NODE2_IP}:5511=pg-inv-node2:5432,${NODE1_IP}:5502=pg-book-node1:5432,${NODE2_IP}:5512=pg-book-node2:5432
+  inventory-service:
+    networks: [default, moviebook-lan]
+    environment:
+      REDIS_MASTER_HOST: redis-node1
 networks:
   moviebook-lan:
     external: true

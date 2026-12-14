@@ -71,6 +71,11 @@ export class InventoryController {
     return this.inventoryService.releaseSeats(data.showtimeId, data.seatIds || [], data.bookingRef, !!data.onlyHeld).catch((e) => { throw asUnavailable(e); });
   }
 
+  @GrpcMethod('InventoryService', 'ListRefSeats')
+  async listRefSeats(data: { limit?: number }) {
+    return this.inventoryService.listRefSeats(data.limit || 20000).catch((e) => { throw asUnavailable(e); });
+  }
+
   @GrpcMethod('InventoryService', 'ResetData')
   async resetData() {
     return this.inventoryService.resetData().catch((e) => { throw asUnavailable(e); });

@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Query, UseGuards, ServiceUnavailableException } from '@nestjs/common';
 import { AdminGuard } from './common/admin.guard';
 import { GatewayService } from './gateway.service';
 
@@ -6,6 +6,8 @@ import { GatewayService } from './gateway.service';
  * Trang quản trị rạp (/admin): số liệu vận hành, không có lời giải thích.
  *   GET /admin/status    tình trạng 3 máy: web, CSDL chính/dự phòng, quyền ghi, RabbitMQ, hộp thư
  *   GET /admin/bookings  vé bán gần nhất + doanh thu hôm nay
+ *   GET /admin/audit     lượt đối soát gần nhất: bất biến "không bán trùng ghế", ghế mồ côi đã nhả, đơn đã trả tiền được ghi nốt
+ *   POST /admin/audit/run  đối soát ngay
  * Gateway tự hỏi pg-router, RabbitMQ, Mailpit của CẢ 3 máy nên mở trang qua máy nào cũng thấy toàn cụm.
  */
 const IP = { node1: process.env.NODE1_IP || '', node2: process.env.NODE2_IP || '', node3: process.env.NODE3_IP || '' };
@@ -33,6 +35,25 @@ export class AdminController {
   @Get('bookings')
   bookings(@Query('limit') limit?: string) {
     return this.gatewayService.listRecent(Number(limit) || 30);
+  }
+
+  private readonly bookingHttp = `http://${process.env.BOOKING_HTTP_HOST || 'booking-service'}:${process.env.BOOKING_HTTP_PORT || '3001'}`;
+
+  @Get('audit')
+  async audit() {
+    const r = await getJson(`${this.bookingHttp}/audit`, 3000);
+    if (!r) throw new ServiceUnavailableException('booking-service không trả lời');
+    return r;
+  }
+
+  @Post('audit/run')
+  async auditRun() {
+    try {
+      const res = await fetch(`${this.bookingHttp}/audit/run`, { method: 'POST', signal: AbortSignal.timeout(20000) });
+      return await res.json();
+    } catch (e) {
+      throw new ServiceUnavailableException(`booking-service không trả lời (${e?.message})`);
+    }
   }
 
   @Get('status')

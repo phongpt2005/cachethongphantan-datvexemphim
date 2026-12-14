@@ -1,16 +1,35 @@
-import { Controller, Logger } from '@nestjs/common';
+import { Controller, Logger, OnModuleDestroy } from '@nestjs/common';
 import { EventPattern, Payload, Ctx, RmqContext } from '@nestjs/microservices';
 import * as nodemailer from 'nodemailer';
 import * as QRCode from 'qrcode';
 import Redis from 'ioredis';
+import * as amqp from 'amqp-connection-manager';
+import type { ConfirmChannel } from 'amqplib';
 
 // Outbox gửi "ít nhất một lần" -> có thể nhận trùng một sự kiện.
 // Chống gửi email 2 lần: đánh dấu đơn trong Redis (dùng chung 2 máy) + bộ nhớ tại chỗ (khi Redis không trả lời)
 const SEEN_LIMIT = 10_000;
 const CLAIM_TTL_S = 60; // máy đang gửi chết giữa chừng -> sau 60 s máy khác được gửi lại
 const SENT_TTL_S = 7 * 24 * 3600;
-// Gửi email lỗi (máy chủ thư chưa sẵn sàng) -> trả thông điệp về hàng đợi sau một lúc để thử lại
-const RETRY_DELAY_MS = 3000;
+/*
+ * Thử lại có giãn cách + hàng đợi thư hỏng (DLQ), không chặn hàng đợi chính:
+ *   lỗi tạm thời (máy chủ thư chết, 4xx SMTP) -> chuyển thông điệp sang hàng chờ có TTL theo bậc
+ *     (5 s ×3, 30 s ×3, 5 phút ×6 ≈ 33 phút), hết TTL RabbitMQ tự trả về booking.confirmed;
+ *   lỗi vĩnh viễn (5xx SMTP: địa chỉ sai, hộp thư không tồn tại; dữ liệu hỏng) hoặc hết số lần -> booking.confirmed.dlq.
+ * Chuyển hàng bằng kênh có xác nhận (publisher confirm): chỉ ack bản gốc SAU KHI bản mới đã được broker nhận.
+ * Bản cũ nack-requeue sau 3 s mãi mãi: thư hỏng vĩnh viễn quay vòng vô tận, giữ chỗ trong prefetch.
+ */
+const MAIN_QUEUE = 'booking.confirmed';
+const DLQ = 'booking.confirmed.dlq';
+const RETRY_TIERS = [
+  { queue: 'booking.confirmed.retry.5s', ttl: 5_000, upTo: 3 },
+  { queue: 'booking.confirmed.retry.30s', ttl: 30_000, upTo: 6 },
+  { queue: 'booking.confirmed.retry.5m', ttl: 300_000, upTo: 12 },
+];
+const MAX_ATTEMPTS = RETRY_TIERS[RETRY_TIERS.length - 1].upTo;
+const tierFor = (attempt: number) => RETRY_TIERS.find((t) => attempt <= t.upTo) || RETRY_TIERS[RETRY_TIERS.length - 1];
+// Lỗi vĩnh viễn: máy chủ thư trả mã 5xx, hoặc địa chỉ người nhận không hợp lệ
+const isPermanent = (err: any) => Number(err?.responseCode) >= 500 || err?.code === 'EENVELOPE';
 
 const NODE_ID = process.env.NODE_ID || 'node1';
 const NODE_LABEL: Record<string, string> = { node1: 'Máy 1', node2: 'Máy 2' };
@@ -24,13 +43,29 @@ const vnDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('vi-VN'
 interface Ticket { bookingId: string; seatCode: string; price: number }
 
 @Controller()
-export class NotificationController {
+export class NotificationController implements OnModuleDestroy {
   private readonly logger = new Logger(`Notification ${NODE_ID}`);
+  // Kết nối riêng có publisher confirm, chỉ dùng để chuyển thông điệp sang hàng chờ thử lại / DLQ
+  private readonly amqpConn = amqp.connect((process.env.RABBITMQ_URL || 'amqp://guest:guest@rabbitmq:5672').split(','));
+  private readonly retryChannel = this.amqpConn.createChannel({
+    json: false,
+    confirm: true,
+    setup: async (ch: ConfirmChannel) => {
+      await ch.assertQueue(DLQ, { durable: true, arguments: { 'x-queue-type': 'quorum' } });
+      for (const t of RETRY_TIERS) {
+        await ch.assertQueue(t.queue, {
+          durable: true,
+          arguments: { 'x-queue-type': 'quorum', 'x-message-ttl': t.ttl, 'x-dead-letter-exchange': '', 'x-dead-letter-routing-key': MAIN_QUEUE },
+        });
+      }
+    },
+  });
   private readonly seen = new Set<string>();
   private readonly redis: Redis | null = process.env.REDIS_HOST
     ? new Redis({
         host: process.env.REDIS_HOST,
         port: Number(process.env.REDIS_PORT || 6379),
+        password: process.env.REDIS_PASSWORD || undefined,
         connectTimeout: 2000,
         commandTimeout: 1000,
         maxRetriesPerRequest: 1,
@@ -67,13 +102,17 @@ export class NotificationController {
       return channel.ack(msg);
     }
     if (claim === 'busy') {
-      // Dịch vụ email ở máy kia đang gửi đúng đơn này: trả lại hàng đợi, lát nữa sẽ thấy 'sent' và bỏ qua
-      this.logger.log(`Đơn ${key} đang được dịch vụ email khác gửi — đợi ${RETRY_DELAY_MS / 1000} s`);
-      return this.requeueLater(channel, msg);
+      // Dịch vụ email ở máy kia đang gửi đúng đơn này: đợi một lúc, lát nữa sẽ thấy 'sent' và bỏ qua (không tính là lần lỗi)
+      this.logger.log(`Đơn ${key} đang được dịch vụ email khác gửi — đợi rồi kiểm tra lại`);
+      return this.retryLater(channel, msg, 'đang được máy khác gửi', false);
     }
     // Sự kiện kiểu cũ (một vé) vẫn xử lý được
     const tickets: Ticket[] = (data?.tickets?.length ? [...data.tickets] : [{ bookingId: data?.bookingId, seatCode: data?.seatCode, price: data?.price }])
       .sort((a, b) => String(a.seatCode).localeCompare(String(b.seatCode), 'en', { numeric: true }));
+
+    if (!key || !tickets[0]?.bookingId) {
+      return this.deadLetter(channel, msg, 'sự kiện thiếu mã đơn / mã vé');
+    }
 
     if (!data?.email) {
       this.logger.log(`Đơn ${key} (${tickets.map((t) => t.seatCode).join(', ')}) không có email — bỏ qua`);
@@ -87,16 +126,51 @@ export class NotificationController {
       this.remember(key);
       channel.ack(msg);
     } catch (err) {
-      this.logger.warn(`Chưa gửi được email đơn ${key}: ${err?.message} — thử lại sau ${RETRY_DELAY_MS / 1000} s`);
       await this.unclaim(key);
-      this.requeueLater(channel, msg);
+      if (isPermanent(err)) return this.deadLetter(channel, msg, `lỗi vĩnh viễn: ${err?.message}`);
+      return this.retryLater(channel, msg, err?.message || 'lỗi gửi email', true);
     }
   }
 
-  private requeueLater(channel: any, msg: any) {
-    setTimeout(() => {
-      try { channel.nack(msg, false, true); } catch {}
-    }, RETRY_DELAY_MS);
+  // Chuyển sang hàng chờ thử lại theo bậc; quá số lần -> DLQ. Không chuyển được (RabbitMQ chập chờn) -> nack để broker giao lại.
+  private async retryLater(channel: any, msg: any, reason: string, countsAsFailure: boolean) {
+    const headers = { ...(msg.properties?.headers || {}) };
+    const attempt = Number(headers['x-attempt'] || 0) + (countsAsFailure ? 1 : 0);
+    if (attempt > MAX_ATTEMPTS) return this.deadLetter(channel, msg, `hết ${MAX_ATTEMPTS} lần thử: ${reason}`);
+    const tier = countsAsFailure ? tierFor(attempt) : RETRY_TIERS[0];
+    try {
+      await this.republish(tier.queue, msg, { ...headers, 'x-attempt': attempt, 'x-last-error': String(reason).slice(0, 200) });
+      if (countsAsFailure) this.logger.warn(`Chưa gửi được email (${reason}) — lần ${attempt}/${MAX_ATTEMPTS}, thử lại sau ${tier.ttl / 1000} s`);
+      channel.ack(msg);
+    } catch (e) {
+      this.logger.warn(`Không chuyển được sang hàng chờ thử lại (${e?.message}) — trả lại hàng đợi chính`);
+      setTimeout(() => { try { channel.nack(msg, false, true); } catch {} }, 3000);
+    }
+  }
+
+  private async deadLetter(channel: any, msg: any, reason: string) {
+    try {
+      await this.republish(DLQ, msg, { ...(msg.properties?.headers || {}), 'x-dead-reason': String(reason).slice(0, 300), 'x-dead-at': new Date().toISOString(), 'x-dead-by': NODE_ID });
+      this.logger.error(`Chuyển thông điệp vào ${DLQ}: ${reason} (xem/gửi lại: deploy/clusterctl dlq)`);
+      channel.ack(msg);
+    } catch (e) {
+      setTimeout(() => { try { channel.nack(msg, false, true); } catch {} }, 3000);
+    }
+  }
+
+  // Gửi qua kênh có xác nhận: resolve khi broker đã ghi nhận (với quorum queue: đã nhân bản đa số)
+  private republish(queue: string, msg: any, headers: Record<string, any>) {
+    return this.retryChannel.sendToQueue(queue, msg.content, {
+      persistent: true,
+      contentType: msg.properties?.contentType,
+      headers,
+      timeout: 5000,
+    } as any);
+  }
+
+  async onModuleDestroy() {
+    await this.retryChannel.close().catch(() => {});
+    await this.amqpConn.close().catch(() => {});
   }
 
   /**

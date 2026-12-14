@@ -24,4 +24,8 @@ export class OutboxEvent {
 
   @Column({ type: 'int', default: 0 })
   attempts: number;
+
+  // Hợp đồng thuê: bản sao relay nào nhận sự kiện thì giữ tới mốc này; chết giữa chừng -> hết hạn, bản khác nhận lại
+  @Column({ name: 'locked_until', type: 'timestamptz', nullable: true })
+  lockedUntil: Date | null;
 }

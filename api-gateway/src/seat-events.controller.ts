@@ -22,7 +22,7 @@ export class SeatEventsController implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     const host = process.env.REDIS_HOST;
     if (!host) return; // không cấu hình Redis -> client tự dùng chế độ hỏi định kỳ
-    this.sub = new Redis({ host, port: Number(process.env.REDIS_PORT || 6379), lazyConnect: true, retryStrategy: (n) => Math.min(n * 200, 3000) });
+    this.sub = new Redis({ host, port: Number(process.env.REDIS_PORT || 6379), password: process.env.REDIS_PASSWORD || undefined, lazyConnect: true, retryStrategy: (n) => Math.min(n * 200, 3000) });
     this.sub.on('error', () => {});
     this.sub.on('ready', () => { this.ready = true; });
     this.sub.on('end', () => { this.ready = false; });

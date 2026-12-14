@@ -146,6 +146,17 @@ Tình huống nguy hiểm nhất: máy 1 không chết, chỉ mất liên lạc,
 **Nói:** máy chỉ thấy 1 trên 3 nút thì không dám nhận ghi, vì có thể phía bên kia đã bầu chủ mới. Thà dừng bán ở máy đó còn hơn bán trùng.
 **Trả lại:** `node deploy/cluster.mjs failback`.
 
+**7b (tuỳ chọn, 4 phút) — có mất vé đã báo thành công không?** Chạy trước buổi demo rồi chiếu kết quả, hoặc chạy trực tiếp nếu có thời gian:
+```
+node deploy/cluster.mjs sync off
+node deploy/test/chaos.mjs isolate --seed=7 --for=80 --at=15 --settle=90
+node deploy/cluster.mjs failback
+node deploy/cluster.mjs sync on
+node deploy/test/chaos.mjs isolate --seed=7 --for=80 --at=15 --settle=90
+```
+**Chỉ:** lần 1 (bất đồng bộ) báo *mất N vé đã trả 201*, đều là vé xác nhận trong vài giây đầu sau khi cắt mạng. Lần 2 (đồng bộ) báo **0**.
+**Nói:** máy 1 bị cô lập vẫn nhận ghi vài giây trước khi tự chặn; với bất đồng bộ, vé đó chỉ nằm ở máy 1 và bị xoá khi máy 1 quay lại làm bản sao. Với commit đồng bộ, máy 1 không thể báo "xong" vì không còn bản sao nào xác nhận. Đây là đánh đổi CAP: chọn nhất quán, chấp nhận vài giây không ghi được.
+
 ### Phần 8 — Thí nghiệm có số đo (4 phút)
 Ba thẻ cuối trang quản trị D, mục **Thí nghiệm**. Mỗi nút chạy trên cụm thật rồi in bảng số liệu. Chạy **sau** phần 7 và `failback`.
 
@@ -215,10 +226,16 @@ Trước khi dùng `NOWAIT`, khoá bi quan với 100 khách cho **0** người g
 | Preflight báo *repmgr chưa đủ primary+standby+witness* ngay sau `failback` | Bình thường: máy 2 cần ~30 giây để đăng ký lại làm dự phòng, chờ rồi chạy lại |
 | Lỡ tắt cửa sổ `isolate` (chưa bấm Enter) | `node deploy/cluster.mjs heal`, chờ máy 1 về Dự phòng rồi `failback` |
 | `isolate` báo *CSDL chính hiện KHÔNG ở máy 1* | `failback`, chờ ~30 s, chạy lại `isolate` |
+| Sau `failback`, một CSDL máy 2 cứ *Restarting* | Entrypoint tự sao chép lại sau 2 lần khởi động lỗi; nếu vẫn kẹt: `node deploy/cluster.mjs up 2` (dựng lại máy 2, giữ dữ liệu) |
+| `clusterctl status` báo *không còn bản sao nào sống* | Ghi vẫn chạy (đã tự hạ về bất đồng bộ) nhưng chỉ còn 1 bản dữ liệu: bật lại container bản sao, sau vài giây tự về đồng bộ (`verify.mjs sync`) |
 | Trang quản trị đòi mã | Mở `deploy/cluster.env`, chép giá trị `ADMIN_TOKEN` |
 | Email không tới | Trang quản trị: *dịch vụ email đang nghe* phải ≥ 1 và *Hộp thư: Hoạt động*. Start lại `notification-node*` / `mailpit` |
 | Build báo `Release file … is not valid yet` | Đồng hồ Windows sai → Sync now (mục 2), hoặc dùng `up all --no-build` nếu image đã có |
 | Không biết thành phần nào đang hỏng | `node deploy/clusterctl.mjs status`: mỗi cảnh báo kèm lệnh xử lý |
+| `status` báo *Hàng đợi vé chưa có policy* | `node deploy/cluster.mjs policy` (thường do RabbitMQ máy 1 lên chậm lúc `up`) |
+| `status` báo có thư trong hàng đợi thư hỏng | `node deploy/clusterctl.mjs dlq` xem lý do; sửa xong thì `dlq --replay` |
+| Khách thấy *Đang rất đông khách, thử lại sau vài giây* | Cắt tải bình thường khi quá tải; trang tự gửi lại theo `Retry-After`. `clusterctl status` hiện giới hạn hiện tại ("đang ghi x/y") |
+| `status` báo *vi phạm bất biến* | `node deploy/clusterctl.mjs audit`: liệt kê vé nào, ghế nào; cần người xử lý |
 | Mọi thứ rối | `down all --wipe` → `up all --no-build` → preflight (khoảng 2 phút) |
 
 ---
@@ -228,13 +245,15 @@ Trước khi dùng `NOWAIT`, khoá bi quan với 100 khách cho **0** người g
 1. **Chạy 1 máy thì có phải phân tán không?** Các nhóm container không dùng chung bộ nhớ hay ổ đĩa, chỉ gọi nhau qua IP:cổng. Đem sang 3 máy chỉ cần đổi IP trong `cluster.env`.
 2. **Vì sao cần Node 3?** Với 2 máy, máy dự phòng không phân biệt được "máy chính chết" với "đứt mạng". Máy thứ 3 giúp có đa số 2/3.
 3. **Node 3 chết thì sao?** Máy 1 + Máy 2 vẫn là 2/3, mọi thứ chạy bình thường. Chết thêm một máy nữa thì hệ thống dừng nhận ghi để giữ dữ liệu đúng.
-4. **Có mất vé khi failover không?** Giao dịch đã xác nhận đã được gửi sang bản sao. Nếu máy chính chết đúng trong vài ms trước khi kịp gửi thì giao dịch cuối có thể mất; muốn tuyệt đối thì dùng nhân bản đồng bộ (ghi chậm hơn).
+4. **Có mất vé khi failover không?** Không, với vé đã báo thành công. CSDL chính chỉ trả lời "xong" khi bản sao đã nhận WAL (commit đồng bộ `ANY 1`). Đã đo: cắt mạng máy 1 khi 8 khách đặt liên tục; nếu tắt commit đồng bộ (`cluster.mjs sync off`) thì mất 14/145 vé đã báo 201, còn bật thì mất 0. Bản sao chết thật (máy chính vẫn thấy trọng tài) thì sau 6 s hệ thống tự chuyển về bất đồng bộ để bán tiếp; trong khoảng đó lệnh ghi chờ chứ không lỗi.
 5. **Bộ cân bằng tải gửi lại yêu cầu đặt vé sang máy kia có gây đặt trùng không?** Không. Mỗi yêu cầu mang một mã riêng (idempotency key), gửi lại thì nhận đúng kết quả cũ. Tệ nhất là nhận "ghế đã có người giữ".
 6. **Email có thể bị gửi 2 lần không?** Hàng đợi bảo đảm "ít nhất một lần", nên có thể nhận trùng sự kiện. Trước khi gửi, dịch vụ email "nhận phần" đơn bằng `SET mail:<mã đơn> NX` trên Redis Master, dùng chung cho cả 2 máy. Bản trùng đến máy nào cũng thấy *đã gửi* và bỏ qua. Đã thử phát lại cùng một sự kiện 3 lần: cả hai máy đều bỏ qua, hộp thư chỉ có 1 email. Nếu máy đang gửi chết giữa chừng, quyền gửi tự hết hạn sau 60 s để máy kia gửi thay. Khi Redis không trả lời, dịch vụ quay về dùng bộ nhớ tại chỗ: vẫn gửi được, chỉ hiếm khi có thể trùng.
-7. **Failover ~20 giây có lâu không?** Phần lớn là thời gian chờ để chắc chắn máy chính chết thật (ping 3 lần × 2 s, rồi bỏ phiếu). Rút ngắn thì dễ chuyển nhầm khi mạng chập chờn.
+7. **Failover mất bao lâu?** Đo dưới tải: tắt CSDL chính → ghi gián đoạn 5–6 s; cắt mạng máy 1 → khoảng 12 s (phải chờ chắc chắn máy 1 mất liên lạc thật). Rút ngắn nữa thì dễ chuyển nhầm khi mạng chập chờn.
 8. **Thanh toán có thật không?** Mô phỏng. Chỗ gắn cổng thanh toán thật nằm ở bước "chốt vé" (`confirmHold` trong booking-service).
-9. **Vì sao không bao giờ bán trùng kể cả khi quá tải?** Mọi lệnh giữ ghế đều về một CSDL chính và đổi trạng thái ghế trong một giao dịch có khoá: khoá bi quan dùng `FOR UPDATE NOWAIT`, khoá lạc quan dùng cột `version`. Quá tải chỉ làm một số yêu cầu bị từ chối (504/503), không làm hai giao dịch cùng thắng. Phần 8a đo được điều này với 10–200 khách.
-10. **Node.js đơn luồng thì sao gọi là đa luồng?** Mã JavaScript chạy trên 1 luồng (event loop), nhưng tiến trình có ~11 luồng nhân: thread pool của libuv lo I/O đĩa và DNS, cộng các luồng của V8. Việc nặng CPU thì phải tự đẩy sang `worker_threads`. Phần 8b cho thấy khác biệt.
+9. **CSDL chết đúng lúc đang ghi vé thì sao?** Booking phân biệt ba kết quả: đã ghi, chắc chắn chưa ghi, và không rõ. Chỉ khi đọc lại được CSDL và chắc chắn chưa có vé thì mới nhả ghế. Không rõ thì giữ ghế và báo khách gửi lại (cùng mã yêu cầu nên không đặt trùng). Mỗi phút một job đối soát so vé với ghế giữa 2 CSDL: đơn đã trả tiền mà thiếu vé thì ghi nốt, ghế gắn mã đơn mà không có vé quá 2 phút thì nhả, và kiểm "mỗi vé đúng một ghế". Chứng minh: `node deploy/clusterctl.mjs audit` sau phần 6 phải ra 0 vi phạm.
+10. **Mở bán phim hot, khách có bị 504 không?** Mỗi gateway tự đo độ trễ và tự điều chỉnh số yêu cầu ghi được chạy cùng lúc (tối đa 48, siết lại khi chậm); vượt thì trả 503 ngay kèm `Retry-After`, trang tự gửi lại sau vài giây có ngẫu nhiên để khách không dồn cùng một nhịp. Đo thật: 600 yêu cầu cùng lúc vào một suất 60 ghế → bán đúng số ghế còn trống, 0 lỗi 504, circuit breaker không mở. Hạn chót được truyền xuống từng tầng, nên tầng dưới không làm việc thừa cho yêu cầu khách đã bỏ.
+11. **Vì sao không bao giờ bán trùng kể cả khi quá tải?** Mọi lệnh giữ ghế đều về một CSDL chính và đổi trạng thái ghế trong một giao dịch có khoá: khoá bi quan dùng `FOR UPDATE NOWAIT`, khoá lạc quan dùng cột `version`. Quá tải chỉ làm một số yêu cầu bị từ chối (504/503), không làm hai giao dịch cùng thắng. Phần 8a đo được điều này với 10–200 khách.
+12. **Node.js đơn luồng thì sao gọi là đa luồng?** Mã JavaScript chạy trên 1 luồng (event loop), nhưng tiến trình có ~11 luồng nhân: thread pool của libuv lo I/O đĩa và DNS, cộng các luồng của V8. Việc nặng CPU thì phải tự đẩy sang `worker_threads`. Phần 8b cho thấy khác biệt.
 
 ---
 

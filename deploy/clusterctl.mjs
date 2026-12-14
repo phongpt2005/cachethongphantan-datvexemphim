@@ -10,6 +10,9 @@
 //   node deploy/clusterctl.mjs watch           theo dõi liên tục: in sự kiện đổi trạng thái và đo thời gian gián đoạn ghi
 //   node deploy/clusterctl.mjs events          lịch sử đổi CSDL chính (pg-router của 2 máy ghi lại)
 //   node deploy/clusterctl.mjs doctor          kiểm tra máy trước khi dựng cụm: Docker, RAM, cổng, IP, đồng hồ, luật cô lập còn sót
+//   node deploy/clusterctl.mjs dlq             hàng đợi thư hỏng (email vé không gửi được): số lượng, lý do, đơn nào
+//   node deploy/clusterctl.mjs dlq --replay    đưa các thư hỏng về lại hàng đợi chính để gửi lại (sau khi đã sửa nguyên nhân)
+//   node deploy/clusterctl.mjs audit [--now]   đối soát vé ↔ ghế: bất biến "không bán trùng", ghế mồ côi đã nhả, đơn trả tiền được ghi nốt
 //
 // Tuỳ chọn: --json (in JSON để script khác đọc) · --every=<giây> (watch) · --log (watch: chỉ in sự kiện, hợp để ghi file)
 //           --for=<giây> (watch: tự dừng sau chừng ấy giây rồi in số đo; mã thoát 1 nếu còn đang gián đoạn)
@@ -88,10 +91,12 @@ async function getJson(url, ms = 2000, headers = {}) {
 
 const tcp = (host, port, ms = 1200) => new Promise((done) => {
   const s = net.connect({ host, port });
-  const end = (ok, error) => { s.destroy(); done({ ok, error }); };
+  let settled = false;
+  const end = (ok, error) => { if (settled) return; settled = true; s.destroy(); done({ ok, error }); };
   s.setTimeout(ms, () => end(false, 'timeout'));
   s.once('connect', () => end(true));
   s.once('error', (e) => end(false, e.code));
+  s.once('close', () => end(false, 'closed'));
 });
 
 // Redis nói giao thức RESP dạng chữ: gửi "INFO replication" rồi đọc khối trả về, không cần thư viện
@@ -99,8 +104,12 @@ function redisInfo(host, port, password, ms = 1500) {
   return new Promise((done) => {
     const s = net.connect({ host, port });
     let buf = '';
-    const finish = (r) => { s.destroy(); done(r); };
+    // Mọi đường kết thúc đều phải trả kết quả: Redis đang khởi động có thể đóng kết nối mà không báo lỗi -> trước đây
+    // lời hứa treo, vòng sự kiện rỗng, Node thoát mã 13 giữa "status --wait" (gặp thật ở "up all").
+    let settled = false;
+    const finish = (r) => { if (settled) return; settled = true; s.destroy(); done(r); };
     s.setTimeout(ms, () => finish({ ok: false, error: 'timeout' }));
+    s.once('close', () => finish({ ok: false, error: 'closed' }));
     s.once('error', (e) => finish({ ok: false, error: e.code }));
     s.once('connect', () => s.write((password ? `AUTH ${password}\r\n` : '') + 'INFO replication\r\n'));
     s.on('data', (d) => {
@@ -156,11 +165,13 @@ async function probeAll({ fast = false } = {}) {
     t[`deep_${m.id}`] = () => getJson(`http://${m.host}:${m.gw}/health/deep`, 1500);
     t[`lab_${m.id}`] = () => getJson(`http://${m.host}:${m.gw}/lab/cluster`, labMs, { 'X-Admin-Token': ADMIN_TOKEN });
     t[`router_${m.id}`] = () => getJson(`http://${m.host}:${m.router}/status`, 1500);
+    t[`audit_${m.id}`] = () => getJson(`http://${m.host}:${m.gw}/admin/audit`, 2500, { 'X-Admin-Token': ADMIN_TOKEN });
   }
   for (const [port, id] of Object.entries(PORT_OWNER)) t[`tcp_${port}`] = () => tcp(M[id].host, Number(port));
   for (const m of [M.node1, M.node2, M.node3]) {
     t[`rmq_${m.id}`] = () => getJson(`http://${m.host}:${m.rabbit}/api/nodes`, 2000, RABBIT_AUTH);
     t[`queue_${m.id}`] = () => getJson(`http://${m.host}:${m.rabbit}/api/queues/%2F/booking.confirmed`, 2000, RABBIT_AUTH);
+    t[`dlq_${m.id}`] = () => getJson(`http://${m.host}:${m.rabbit}/api/queues/%2F/booking.confirmed.dlq`, 2000, RABBIT_AUTH);
   }
   const t0 = Date.now();
   const raw = await gather(t);
@@ -204,6 +215,7 @@ function buildModel(raw) {
   const alert = (level, text, hint) => alerts.push({ level, text, hint });
   const dbs = dbViews(raw);
   const queue = [M.node3, M.node1, M.node2].map((m) => raw[`queue_${m.id}`]).find((q) => q.ok && q.data)?.data || null;
+  const dlq = [M.node3, M.node1, M.node2].map((m) => raw[`dlq_${m.id}`]).find((q) => q.ok && q.data)?.data || null;
   const rnodes = [M.node1, M.node2, M.node3].map((m) => raw[`rmq_${m.id}`]).find((r) => r.ok && Array.isArray(r.data))?.data || null;
   const consumersOn = (broker) => (queue?.consumer_details || []).filter((cd) => cd.channel_details?.node === `rabbit@${broker}`).length;
 
@@ -230,9 +242,11 @@ function buildModel(raw) {
     const circuits = lab.data?.gateway?.circuits || raw[`deep_${m.id}`].data?.circuits;
     if (gw.ok) {
       const open = circuits ? Object.entries(circuits).filter(([, v]) => v.state !== 'CLOSED') : [];
-      const cb = circuits ? `breaker đặt vé ${circuits.booking.state}, rạp ${circuits.inventory.state}` : 'breaker: không đọc được';
+      const bh = raw[`deep_${m.id}`].data?.bulkhead;
+      const cb = circuits ? `breaker đặt vé ${circuits.booking.state}, rạp ${circuits.inventory.state}${bh ? ` · đang ghi ${bh.inFlight}/${bh.limit}${bh.rejected ? `, đã cắt tải ${bh.rejected}` : ''}` : ''}` : 'breaker: không đọc được';
       list.push(comp('gateway', 'Gateway', m.gw, open.length ? 'warn' : 'ok', `sống · ${cb}`, `sống · ${cb}`));
-      for (const [k, v] of open) alert('warn', `Gateway ${m.label}: breaker ${k === 'booking' ? 'đặt vé' : 'rạp'} đang ${v.state} → từ chối nhanh mọi yêu cầu loại này`, 'thường do CSDL chậm hoặc dịch vụ phía sau vừa chết; tự thử lại sau khoảng 15 s');
+      const NAMES = { booking: 'đặt vé', bookingRead: 'tra vé / quản trị', inventory: 'rạp' };
+      for (const [k, v] of open) alert('warn', `Gateway ${m.label}: breaker ${NAMES[k] || k} đang ${v.state} → từ chối nhanh mọi yêu cầu loại này`, v.state === 'HALF_OPEN' ? 'đang cho 1 yêu cầu thử đi qua; thử thành công 2 lần là đóng lại' : 'thường do CSDL chậm hoặc dịch vụ phía sau vừa chết; breaker tự thử lại sau khoảng 15 s');
     } else {
       list.push(comp('gateway', 'Gateway', m.gw, 'down', `không trả lời (${gw.error || 'HTTP ' + gw.status})`, 'chết', dk('api-gateway')));
     }
@@ -362,14 +376,14 @@ function buildModel(raw) {
   if (!gwUp.length) alert('crit', 'Cả 2 gateway không trả lời → web ngừng phục vụ', 'docker ps; node deploy/cluster.mjs up all');
   else if (gwUp.length === 1) alert('warn', `Gateway ${M[gwUp[0] === 'node1' ? 'node2' : 'node1'].label} chết → Frontend LB dồn hết khách sang ${M[gwUp[0]].label}`, 'khách không thấy lỗi nếu LB còn sống; năng lực phục vụ giảm một nửa');
   if (!raw.lb.ok) alert('crit', 'Frontend LB (Node 3 :8090) chết → khách mất địa chỉ vào chính (điểm chết đơn)', `tạm thời vào thẳng http://${M.node1.host}:3000 hoặc :3100; nâng cấp: LB trên cả 3 máy`);
-  if (!raw.mail.ok) alert('warn', 'Mailpit (Node 3) chết → email vé chưa gửi được', 'thư không mất: notification trả tin về hàng đợi và thử lại mỗi 3 s, tự gửi hết khi Mailpit sống lại');
+  if (!raw.mail.ok) alert('warn', 'Mailpit (Node 3) chết → email vé chưa gửi được', 'thư không mất: notification chuyển thư sang hàng chờ thử lại (5 s → 30 s → 5 phút, khoảng 33 phút) rồi tự gửi khi Mailpit sống lại; quá hạn thì vào DLQ: clusterctl dlq');
   if (!raw.redis_node1.ok) alert('warn', 'Redis Master (Máy 1) chết → sơ đồ ghế realtime và chống trùng email ngưng; chưa có Sentinel để bầu Master mới', 'cache tự đọc thẳng CSDL nên vẫn bán vé đúng');
   if (rnodes) {
     const running = rnodes.filter((x) => x.running);
     const parts = rnodes.flatMap((x) => x.partitions || []);
     const alarms = rnodes.filter((x) => x.mem_alarm || x.disk_free_alarm);
     if (running.length < 2) alert('crit', `RabbitMQ chỉ còn ${running.length}/3 nút → hàng đợi quorum mất đa số, email vé dừng (vé vẫn bán, thư chờ trong outbox)`, 'node deploy/cluster.mjs up <nút>');
-    else if (running.length < rnodes.length) alert('warn', `RabbitMQ ${rnodes.filter((x) => !x.running).map((x) => x.name.replace('rabbit@', '')).join(', ')} chết → còn ${running.length}/3; dịch vụ trên máy đó chỉ nối broker tại chỗ nên email của máy đó dừng`, 'nâng cấp GĐ 0: RABBITMQ_URL liệt kê đủ 3 nút');
+    else if (running.length < rnodes.length) alert('warn', `RabbitMQ ${rnodes.filter((x) => !x.running).map((x) => x.name.replace('rabbit@', '')).join(', ')} chết → còn ${running.length}/3 (vẫn đủ đa số); dịch vụ trên máy đó tự nối sang broker máy khác`, 'thêm một broker chết nữa là hàng đợi vé mất đa số: node deploy/cluster.mjs up <nút>');
     if (parts.length) alert('crit', `RabbitMQ bị phân vùng mạng: ${[...new Set(parts)].join(', ')}`, 'pause_minority sẽ tạm dừng phía thiểu số; kiểm tra mạng');
     if (alarms.length) alert('crit', `RabbitMQ báo động ${alarms.map((x) => `${x.name.replace('rabbit@', '')}: ${x.mem_alarm ? 'RAM' : 'đĩa'}`).join(', ')} → chặn mọi người gửi, outbox dừng`, 'giải phóng RAM/đĩa cho Docker');
   } else {
@@ -378,7 +392,16 @@ function buildModel(raw) {
   if (queue) {
     if (!queue.consumers) alert('warn', 'Hàng đợi booking.confirmed không có consumer → email vé đang dồn lại', 'notification-service ở cả 2 máy đều không nhận tin');
     if ((queue.messages_ready || 0) > 100) alert('warn', `${queue.messages_ready} email đang chờ gửi`, 'notification chậm hoặc Mailpit chết');
+    if (queue.policy !== 'booking-confirmed') alert('warn', 'Hàng đợi vé chưa có policy giới hạn giao lại → một thư độc làm notification chết sẽ quay vòng mãi', 'trên máy 1: node deploy/cluster.mjs policy');
   }
+  const audit = ['node1', 'node2'].map((id) => raw[`audit_${id}`]).find((a) => a.ok && a.data && !a.data.never)?.data;
+  if (audit?.conflicts?.length) {
+    const ds = audit.conflicts.filter((x) => x.kind === 'double-sell').length;
+    alert('crit', `Đối soát lúc ${clock(new Date(audit.at).getTime())} phát hiện ${audit.conflicts.length} vé vi phạm bất biến${ds ? ` (${ds} BÁN TRÙNG GHẾ)` : ''}`, 'xem chi tiết: deploy/clusterctl audit — cần người xử lý (hoàn tiền / đổi ghế)');
+  } else if (audit?.at && Date.now() - new Date(audit.at).getTime() > 5 * 60_000) {
+    alert('info', `Lượt đối soát gần nhất cách đây ${Math.round((Date.now() - new Date(audit.at).getTime()) / 60_000)} phút`, 'booking-service hoặc inventory có thể đang lỗi: deploy/clusterctl audit --now');
+  }
+  if (dlq?.messages) alert('warn', `${dlq.messages} email vé nằm trong hàng đợi thư hỏng (booking.confirmed.dlq) → khách chưa nhận được vé qua email`, 'xem lý do: deploy/clusterctl dlq · sửa xong thì gửi lại: deploy/clusterctl dlq --replay');
   const labDenied = ['node1', 'node2'].filter((id) => [401, 403].includes(raw[`lab_${id}`].status));
   if (labDenied.length) alert('info', `Gateway ${labDenied.map((id) => M[id].label).join(', ')} từ chối /lab/cluster (sai ADMIN_TOKEN?) → thiếu thông tin inventory/booking`, 'kiểm tra ADMIN_TOKEN trong deploy/cluster.env giống nhau trên 3 máy');
   if (dbs.every((d) => d.primary && PORT_OWNER[portOf(d.primary)] === 'node2')) alert('info', 'CSDL chính đang ở Máy 2 (cụm đang chạy sau failover)', 'đưa về Máy 1 khi rảnh: node deploy/cluster.mjs failback');
@@ -468,6 +491,9 @@ async function status() {
   let model = buildModel(await probeAll());
   const wait = Number(FLAGS.wait || 0);
   if (wait > 0 && model.health !== 'healthy') {
+    // Giữ vòng sự kiện sống suốt lúc chờ: timer của AbortSignal.timeout và socket keep-alive của fetch đều "unref",
+    // nên khi mọi lần dò cùng đang chờ mạng, Node thấy không còn việc gì và thoát mã 13 giữa "up all" (gặp thật 2 lần).
+    setInterval(() => {}, 1000);
     const t0 = Date.now();
     while (model.health !== 'healthy' && Date.now() - t0 < wait * 1000) {
       const crit = model.alerts.filter((a) => a.level === 'crit').length;
@@ -618,7 +644,7 @@ async function events() {
 }
 
 // ---------------------------------------------------------------- lệnh: doctor
-const ALL_PORTS = { node1: [3000, 8008, 5501, 5502, 6379, 15674], node2: [3100, 8018, 5511, 5512, 15684], node3: [8090, 5503, 5504, 15694, 8025, 1025] };
+const ALL_PORTS = { node1: [3000, 8008, 5501, 5502, 6379, 15674, 5672], node2: [3100, 8018, 5511, 5512, 15684, 5682], node3: [8090, 5503, 5504, 15694, 8025, 1025, 5692] };
 
 function localNode() {
   const ips = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4').map((a) => a.address);
@@ -684,13 +710,44 @@ async function doctor() {
   const ports = mine.flatMap((id) => ALL_PORTS[id]);
   const ranges = await excludedRanges();
   const reserved = ports.filter((p) => ranges.some(([a, b]) => p >= a && p <= b));
-  const busy = [];
-  for (const p of ports) {
-    if (reserved.includes(p)) continue;
-    if (docker?.some((x) => new RegExp(`:${p}->`).test(x.ports))) continue;
-    const r = await tryListen(p);
-    if (r !== 'free') busy.push(`${p} (${r === 'EADDRINUSE' ? 'đã có chương trình khác dùng' : r})`);
+  // Ngay sau "down", Docker Desktop có thể chưa nhả cổng: com.docker.backend còn giữ kết nối nửa đóng (FIN_WAIT_2)
+  // tới cổng đã publish, Windows chỉ dọn sau tối đa 120 s. Đo thật: "up all" chạy liền sau "down --wipe" bị báo
+  // 5503/5504 "bị chiếm" dù không chương trình nào đang nghe. -> Cổng bận mà netstat không thấy ai LISTEN thì
+  // coi là Docker đang nhả: chờ tới 150 s; có chương trình nghe thật thì báo lỗi ngay sau 20 s như cũ.
+  // Container của cụm đang khởi động lại (Restarting) không hiện cổng trong "docker ps" nhưng Docker vẫn giữ cổng đó
+  // -> "up 2" để sửa đúng container ấy bị chặn vì "cổng bị chiếm" (gặp thật). Lấy cổng khai báo của mọi container cụm.
+  const declared = new Set();
+  const idle = (docker || []).filter((x) => x.state !== 'running').map((x) => x.name);
+  if (idle.length) {
+    const r = await run('docker', ['inspect', '-f', '{{json .HostConfig.PortBindings}}', ...idle], 6000);
+    for (const m of (r.out || '').matchAll(/"HostPort":"(\d+)"/g)) declared.add(Number(m[1]));
   }
+  const check = async (list) => {
+    const out = [];
+    for (const p of list) {
+      if (reserved.includes(p)) continue;
+      if (declared.has(p) || docker?.some((x) => new RegExp(`:${p}->`).test(x.ports))) continue;
+      const r = await tryListen(p);
+      if (r !== 'free') out.push([p, r]);
+    }
+    return out;
+  };
+  const someoneListens = async (list) => {
+    if (process.platform !== 'win32') return true;
+    const r = await run('netstat', ['-ano', '-p', 'tcp'], 8000);
+    if (!r.ok) return true;
+    return list.some(([p]) => new RegExp(`^\\s*TCP\\s+\\S+:${p}\\s+\\S+\\s+LISTENING`, 'm').test(r.out));
+  };
+  let busyPorts = await check(ports);
+  for (let i = 0, waited = 0; busyPorts.length; i++) {
+    const lingering = i >= 10 && !(await someoneListens(busyPorts));
+    if (i >= 10 && (!lingering || waited >= 150)) break;
+    if (lingering && waited % 30 === 0) console.log(c.gray(`  … Docker Desktop chưa nhả cổng ${busyPorts.map(([p]) => p).join(', ')} của lần chạy trước, chờ (${waited}/150 s)`));
+    await new Promise((r) => setTimeout(r, 2000));
+    if (i >= 10) waited += 2;
+    busyPorts = await check(busyPorts.map(([p]) => p));
+  }
+  const busy = busyPorts.map(([p, r]) => `${p} (${r === 'EADDRINUSE' ? 'đã có chương trình khác dùng' : r})`);
   if (reserved.length) add('crit', `Cổng ${reserved.join(', ')} nằm trong dải Windows giữ riêng cho Hyper-V/WinNAT`, 'mở PowerShell quyền Admin: net stop winnat; net start winnat (giải phóng dải ngẫu nhiên), rồi chạy lại');
   if (busy.length) add('crit', `Cổng bị chiếm: ${busy.join(', ')}`, 'tắt chương trình đang dùng (netstat -ano | findstr :<cổng>) rồi chạy lại');
   if (!reserved.length && !busy.length) add('ok', `${ports.length} cổng cần dùng đều trống hoặc đang thuộc cụm`);
@@ -743,8 +800,126 @@ function printDoctor(res, mode) {
   process.exit(crit ? 2 : warn ? 1 : 0);
 }
 
+// ---------------------------------------------------------------- hàng đợi thư hỏng (DLQ)
+// Đọc / chuyển thư qua API quản trị của RabbitMQ (HTTP), không cần thư viện AMQP.
+async function postJson(url, body, ms = 4000) {
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { ...RABBIT_AUTH, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch {}
+    return { ok: res.ok, status: res.status, data, error: res.ok ? null : text.slice(0, 200) };
+  } catch (e) {
+    return { ok: false, status: 0, error: e.cause?.code || e.message };
+  }
+}
+
+async function dlq() {
+  const DLQ = 'booking.confirmed.dlq';
+  // Broker đầu tiên còn trả lời
+  let base = null;
+  for (const m of [M.node1, M.node2, M.node3]) {
+    const r = await getJson(`http://${m.host}:${m.rabbit}/api/queues/%2F/${DLQ}`, 2000, RABBIT_AUTH);
+    if (r.ok) { base = `http://${m.host}:${m.rabbit}/api`; break; }
+    if (r.status === 404) { console.log(c.green('Chưa có hàng đợi thư hỏng (notification-service chưa từng chạy bản mới) — không có thư nào hỏng.')); process.exit(0); }
+  }
+  if (!base) { console.error(c.red('Không đọc được RabbitMQ nào (cổng quản trị 15674/15684/15694).')); process.exit(2); }
+  const show = (msg) => {
+    const h = msg.properties?.headers || {};
+    let d = {};
+    try { d = JSON.parse(msg.payload_encoding === 'base64' ? Buffer.from(msg.payload, 'base64').toString() : msg.payload); } catch {}
+    const data = d.data || d; // Nest gói sự kiện dạng { pattern, data }
+    return `${c.bold(data.requestId || data.bookingId || '?')} · ${data.email || '(không email)'} · ${(data.tickets || []).map((t) => t.seatCode).join(',')} — ${c.yellow(h['x-dead-reason'] || 'giao lại quá số lần (delivery-limit)')}${h['x-dead-at'] ? c.gray(` · ${new Date(h['x-dead-at']).toLocaleString('vi-VN')}`) : ''}`;
+  };
+
+  if (!FLAGS.replay) {
+    // Xem mà không lấy ra: ack_requeue_true trả thư về đúng chỗ
+    const peek = await postJson(`${base}/queues/%2F/${DLQ}/get`, { count: Number(FLAGS.limit || 20), ackmode: 'ack_requeue_true', encoding: 'auto', truncate: 20000 });
+    if (!peek.ok) { console.error(c.red(`Không đọc được DLQ: ${peek.error}`)); process.exit(2); }
+    if (FLAGS.json) { console.log(JSON.stringify(peek.data, null, 2)); process.exit(peek.data.length ? 1 : 0); }
+    if (!peek.data.length) { console.log(c.green('Hàng đợi thư hỏng trống — mọi email vé đã gửi được.')); process.exit(0); }
+    console.log(c.bold(`HÀNG ĐỢI THƯ HỎNG (${DLQ}): ${peek.data[0].message_count + 1} thư`));
+    for (const msg of peek.data) console.log('  • ' + show(msg));
+    console.log(c.gray('\n  Sửa nguyên nhân (máy chủ thư, địa chỉ email...) rồi chạy: deploy/clusterctl dlq --replay'));
+    process.exit(1);
+  }
+
+  // Gửi lại: lấy TỪNG thư ra rồi đẩy về hàng đợi chính; đẩy lỗi thì trả lại DLQ (không làm mất thư).
+  // Chỉ gửi lại đúng số thư có lúc bắt đầu: thư vẫn hỏng sẽ quay lại DLQ ngay, lặp "tới khi rỗng" là vòng vô tận.
+  const startInfo = await getJson(`${base}/queues/%2F/${DLQ}`, 2000, RABBIT_AUTH);
+  const total = Number(startInfo.data?.messages ?? 0);
+  // Ctrl+C giữa chừng: làm xong thư đang dở (đã lấy ra khỏi DLQ) rồi mới thoát, không để rơi thư
+  let stop = false;
+  process.once('SIGINT', () => { stop = true; console.log(c.yellow('\n  Dừng sau thư đang gửi…')); });
+  let moved = 0;
+  for (let i = 0; i < total && !stop; i++) {
+    const got = await postJson(`${base}/queues/%2F/${DLQ}/get`, { count: 1, ackmode: 'ack_requeue_false', encoding: 'base64' });
+    if (!got.ok) { console.error(c.red(`Dừng: ${got.error}`)); break; }
+    const msg = got.data?.[0];
+    if (!msg) break;
+    const headers = { ...(msg.properties?.headers || {}) };
+    for (const k of ['x-attempt', 'x-last-error', 'x-dead-reason', 'x-dead-at', 'x-dead-by', 'x-death', 'x-first-death-exchange', 'x-first-death-queue', 'x-first-death-reason', 'x-delivery-count']) delete headers[k];
+    headers['x-replayed-at'] = new Date().toISOString();
+    const props = { ...msg.properties, headers, delivery_mode: 2 };
+    const pub = await postJson(`${base}/exchanges/%2F/amq.default/publish`, { properties: props, routing_key: 'booking.confirmed', payload: msg.payload, payload_encoding: 'base64' });
+    if (!pub.ok || !pub.data?.routed) {
+      await postJson(`${base}/exchanges/%2F/amq.default/publish`, { properties: msg.properties, routing_key: DLQ, payload: msg.payload, payload_encoding: 'base64' });
+      console.error(c.red(`Không đẩy được về hàng đợi chính (${pub.error || 'không định tuyến được'}) — đã trả thư về DLQ`));
+      break;
+    }
+    moved++;
+    console.log(`  ↻ ${show({ ...msg, payload_encoding: 'base64' })}`);
+  }
+  if (!moved) { console.log('Không có thư nào để gửi lại.'); process.exit(0); }
+  console.log(c.green(`Đã đưa ${moved} thư về hàng đợi chính — notification-service sẽ gửi lại (email trùng tự bị chặn).`));
+  // Chờ notification xử lý rồi xem có thư nào quay lại DLQ không (nguyên nhân chưa được sửa)
+  await new Promise((r) => setTimeout(r, 5000));
+  const back = await postJson(`${base}/queues/%2F/${DLQ}/get`, { count: 20, ackmode: 'ack_requeue_true', encoding: 'auto', truncate: 20000 });
+  const replayed = (back.data || []).filter((m) => m.properties?.headers?.['x-replayed-at']);
+  if (replayed.length) {
+    console.log(c.yellow(`  ${replayed.length} thư quay lại DLQ ngay — nguyên nhân chưa được sửa:`));
+    for (const m of replayed.slice(0, 10)) console.log('  • ' + show(m));
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- đối soát
+async function audit() {
+  const gws = [M.node1, M.node2];
+  let r = null;
+  for (const m of gws) {
+    const url = `http://${m.host}:${m.gw}/admin/audit${FLAGS.now ? '/run' : ''}`;
+    try {
+      const res = await fetch(url, { method: FLAGS.now ? 'POST' : 'GET', headers: { 'X-Admin-Token': ADMIN_TOKEN }, signal: AbortSignal.timeout(FLAGS.now ? 25000 : 4000) });
+      if (res.ok) { r = await res.json(); break; }
+      if ([401, 403].includes(res.status)) { console.error(c.red('Gateway từ chối (sai ADMIN_TOKEN trong deploy/cluster.env?)')); process.exit(3); }
+    } catch {}
+  }
+  if (!r) { console.error(c.red('Không gateway nào trả lời /admin/audit')); process.exit(2); }
+  if (FLAGS.json) { console.log(JSON.stringify(r, null, 2)); process.exit(r.conflicts?.length ? 2 : 0); }
+  if (r.skipped) { console.log(c.yellow(`Chưa chạy: ${r.skipped}. Xem lượt gần nhất: deploy/clusterctl audit`)); process.exit(1); }
+  if (r.error) { console.log(c.red(`Đối soát lỗi: ${r.error}`)); process.exit(2); }
+  if (r.never) { console.log(c.yellow('Chưa có lượt đối soát nào (booking-service chạy lượt đầu sau 30 s). Chạy ngay: deploy/clusterctl audit --now')); process.exit(1); }
+  const at = r.at ? new Date(r.at).getTime() : Date.now();
+  console.log(c.bold('ĐỐI SOÁT VÉ ↔ GHẾ') + c.gray(` · lượt ${r.trigger === 'manual' ? 'chạy tay' : 'định kỳ'} lúc ${clock(at)} · ${r.tookMs} ms`));
+  const line = (okv, text) => console.log(`  ${okv ? ICON.ok : ICON.crit} ${text}`);
+  line(!r.conflicts?.length, `Bất biến "mỗi vé giữ đúng một ghế, không bán trùng": ${r.ticketsChecked} vé kiểm tra, ${r.conflicts?.length || 0} vi phạm`);
+  for (const x of (r.conflicts || []).slice(0, 15)) {
+    console.log(c.red(`      ${x.kind === 'double-sell' ? 'BÁN TRÙNG' : 'VÉ MẤT GHẾ'} · vé ${x.bookingId} · ghế ${x.seat} suất ${x.showtimeId} · ghế đang ${x.seatStatus}${x.seatRef ? ` (mã ${x.seatRef})` : ''}`));
+  }
+  console.log(`  ${ICON.info} Ghế đang gắn mã đơn: ${r.seatsWithRef}`);
+  console.log(`  ${r.holdsCompleted?.length ? ICON.warn : ICON.ok} Đơn đã trả tiền nhưng thiếu vé → đã ghi nốt: ${r.holdsCompleted?.length || 0}${r.holdsCompleted?.length ? c.gray(` (${r.holdsCompleted.map((h) => h.holdId).join(', ')})`) : ''}`);
+  console.log(`  ${ICON.ok} Đơn giữ chỗ quá hạn → đánh dấu hết hạn: ${r.holdsExpired || 0}`);
+  console.log(`  ${r.orphansReleased?.length ? ICON.warn : ICON.ok} Ghế mồ côi (có mã đơn, không có vé) → đã nhả: ${r.orphansReleased?.length || 0}${r.orphansWaiting ? c.gray(` · ${r.orphansWaiting} đang chờ hết thời gian an toàn`) : ''}`);
+  for (const o of (r.orphansReleased || []).slice(0, 10)) console.log(c.gray(`      ${o.ref}: ${o.seats.join(', ')} (nhả ${o.released})`));
+  if (r.refundsNeeded?.length) console.log(`  ${ICON.warn} Đơn đã trả tiền nhưng hết hạn, không ra vé → hoàn tiền: ${r.refundsNeeded.length} (${r.refundsNeeded.slice(0, 5).map((x) => x.paymentRef).join(', ')})`);
+  if (r.orphansKept) console.log(`  ${ICON.warn} Ghế gắn mã đơn lạ nhưng đang thuộc vé của khách → KHÔNG nhả (đã báo vi phạm ở trên): ${r.orphansKept}`);
+  process.exit(r.conflicts?.length ? 2 : r.holdsCompleted?.length || r.orphansReleased?.length ? 1 : 0);
+}
+
 // ---------------------------------------------------------------- điều phối
-const COMMANDS = { status, roles, watch, events, doctor };
+const COMMANDS = { status, roles, watch, events, doctor, dlq, audit };
 if (['help', '-h', '--help'].includes(CMD) || FLAGS.help) {
   const lines = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split(/\r?\n/).slice(1);
   console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith('//'))).map((l) => l.slice(3)).join('\n'));

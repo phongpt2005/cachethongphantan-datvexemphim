@@ -14,6 +14,8 @@ service InventoryService {
   rpc ReleaseSeats (ReleaseSeatsRequest) returns (ReleaseSeatsResponse);
   // Chốt đơn giữ chỗ sau khi thanh toán: held -> booked (chỉ khi chưa hết hạn)
   rpc ConfirmSeats (ConfirmSeatsRequest) returns (ReserveSeatsResponse);
+  // Đối soát (booking-service): mọi ghế đang gắn mã đơn, đọc trên CSDL chính
+  rpc ListRefSeats (ListRefSeatsRequest) returns (ListRefSeatsResponse);
 }
 
 message GetShowtimeRequest {
@@ -141,4 +143,20 @@ message ReleaseSeatsRequest {
 message ReleaseSeatsResponse {
   bool success = 1;
   int32 released = 2;
+}
+
+message ListRefSeatsRequest {
+  int32 limit = 1;
+}
+
+message RefSeat {
+  string seatId = 1;
+  string showtimeId = 2;
+  string seatCode = 3;
+  string bookingRef = 4;
+  string status = 5;
+}
+
+message ListRefSeatsResponse {
+  repeated RefSeat seats = 1;
 }

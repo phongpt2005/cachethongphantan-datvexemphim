@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, Headers, HttpStatus, HttpCode, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Headers, HttpStatus, HttpCode, UseGuards, ServiceUnavailableException } from '@nestjs/common';
 import * as os from 'os';
 import { GatewayService } from './gateway.service';
 import { CreateBookingDto, REQUEST_ID_RE } from './dtos/create-booking.dto';
@@ -22,6 +22,25 @@ export class GatewayController {
       timestamp: new Date().toISOString(),
       architecture: 'Microservices: REST Gateway + gRPC + RabbitMQ + Redis cache-aside + PostgreSQL (database-per-service)',
     };
+  }
+
+  // Liveness: tiến trình còn chạy và vòng lặp sự kiện còn trả lời (Docker/LB không cần biết gì thêm)
+  @Get('health/live')
+  getLive() {
+    return { status: 'ok', nodeId: this.nodeId };
+  }
+
+  // Readiness: có nên gửi khách tới gateway này không — 503 khi mạch tới booking hoặc inventory đang mở
+  @Get('health/ready')
+  getReady() {
+    const s = this.gatewayService.getCircuitStatus();
+    const blocked = Object.entries({ booking: s.circuits.booking.state, inventory: s.circuits.inventory.state })
+      .filter(([, st]) => st === 'OPEN')
+      .map(([k]) => k);
+    if (blocked.length) {
+      throw new ServiceUnavailableException({ status: 'not-ready', nodeId: this.nodeId, blocked, retryAfter: 2 });
+    }
+    return { status: 'ready', nodeId: this.nodeId };
   }
 
   @Get('health/deep')

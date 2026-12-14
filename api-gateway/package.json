@@ -5,7 +5,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "ts-node src/main.ts",
-    "start:prod": "node dist/main.js"
+    "start:prod": "node dist/main.js",
+    "test": "tsc -p tsconfig.build.json && node test/resilience.test.js"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.10.6",

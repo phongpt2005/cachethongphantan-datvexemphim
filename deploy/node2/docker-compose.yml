@@ -45,7 +45,9 @@ services:
       ADVERTISE_HOST: ${NODE2_IP}
       ADVERTISE_PORT: 5511
       PEERS: ${NODE1_IP}:5501
-    ports: ["5511:5432"]
+      WITNESS: ${NODE3_IP}:5503   # sync_guard: thấy trọng tài mới được hạ về bất đồng bộ
+      SYNC_COMMIT: ${SYNC_COMMIT:-on}
+    ports: ["${BIND_IP:-0.0.0.0}:5511:5432"]
     volumes: [pg_inv:/var/lib/postgresql/data]
 
   pg-book-node2:
@@ -60,7 +62,9 @@ services:
       ADVERTISE_HOST: ${NODE2_IP}
       ADVERTISE_PORT: 5512
       PEERS: ${NODE1_IP}:5502
-    ports: ["5512:5432"]
+      WITNESS: ${NODE3_IP}:5504   # sync_guard: thấy trọng tài mới được hạ về bất đồng bộ
+      SYNC_COMMIT: ${SYNC_COMMIT:-on}
+    ports: ["${BIND_IP:-0.0.0.0}:5512:5432"]
     volumes: [pg_book:/var/lib/postgresql/data]
 
   pg-router:
@@ -74,31 +78,33 @@ services:
       NODE_ID: node2
       PGPASSWORD: postgres
       ROUTES: 5432=${NODE1_IP}:5501,${NODE2_IP}:5511|${NODE3_IP}:5503;5433=${NODE1_IP}:5502,${NODE2_IP}:5512|${NODE3_IP}:5504
-    ports: ["8018:8008"]
+    ports: ["${BIND_IP:-0.0.0.0}:8018:8008"]
 
   # ---------------------------------------------------------------- Cache & Queue
   redis:
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     container_name: redis-node2
     restart: unless-stopped
     # Bản sao chỉ đọc của Redis Master máy 1: lệnh DEL cache được stream sang trong vài ms
-    command: redis-server --protected-mode no --replicaof ${NODE1_IP} 6379 --replica-read-only yes
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "exec redis-server --protected-mode no --replicaof ${NODE1_IP} 6379 --replica-read-only yes $${REDIS_PASSWORD:+--requirepass $$REDIS_PASSWORD --masterauth $$REDIS_PASSWORD}"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning $${REDIS_PASSWORD:+-a $$REDIS_PASSWORD} ping | grep -q PONG"]
       interval: 3s
       timeout: 3s
       retries: 10
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:3.13-management-alpine
     container_name: rabbitmq-node2
     hostname: rabbit-node2
     restart: unless-stopped
     cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
-      RABBITMQ_ERLANG_COOKIE: movie_booking_cluster_cookie_2026
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-movie_booking_cluster_cookie_2026}  # init sinh ngẫu nhiên; giá trị cũ chỉ còn cho cụm dựng trước đây
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]
-    ports: ["15684:15672"]
+    ports: ["${BIND_IP:-0.0.0.0}:15684:15672", "${BIND_IP:-0.0.0.0}:5682:5672"]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -124,6 +130,7 @@ services:
       REDIS_MASTER_PORT: 6379
       REDIS_LOCAL_HOST: redis
       REDIS_LOCAL_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       LOCK_STRATEGY: ${LOCK_STRATEGY:-pessimistic}
       PROTO_PATH: /app/shared/protos/inventory.proto
     volumes: [../../shared/protos:/app/shared/protos:ro]
@@ -149,7 +156,7 @@ services:
       DB_PASSWORD: postgres
       DB_NAME: booking_db
       INVENTORY_GRPC_URL: inventory-service:50052
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE1_IP}:5672,amqp://guest:guest@${NODE3_IP}:5692
       INVENTORY_PROTO_PATH: /app/shared/protos/inventory.proto
       BOOKING_PROTO_PATH: /app/shared/protos/booking.proto
     volumes: [../../shared/protos:/app/shared/protos:ro]
@@ -164,7 +171,7 @@ services:
       retries: 30
 
   booking-lb:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: booking-lb-node2
     restart: unless-stopped
     volumes: [../nginx-booking.conf:/etc/nginx/nginx.conf:ro]
@@ -177,13 +184,14 @@ services:
     container_name: notification-node2
     environment:
       NODE_ID: node2
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE1_IP}:5672,amqp://guest:guest@${NODE3_IP}:5692
       # Email vé gửi tới hộp thư Mailpit trên Node 3
       SMTP_HOST: ${NODE3_IP}
       SMTP_PORT: 1025
       # Chống gửi email trùng: đánh dấu đơn đã gửi trong Redis Master, dùng chung cho dịch vụ email của cả 2 máy
       REDIS_HOST: ${NODE1_IP}
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     depends_on:
       rabbitmq: { condition: service_healthy }
 
@@ -208,6 +216,7 @@ services:
       NODE3_IP: ${NODE3_IP}
       # Nghe sự kiện "ghế đã đổi" (Redis pub/sub) để đẩy SSE tới trình duyệt
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       GRPC_DEADLINE_MS: 1500

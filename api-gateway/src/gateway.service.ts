@@ -1,31 +1,43 @@
 import { Injectable, OnModuleInit, Inject, HttpException, HttpStatus } from '@nestjs/common';
 import { ClientGrpc } from '@nestjs/microservices';
+import { Metadata } from '@grpc/grpc-js';
 import { firstValueFrom, Observable, timeout } from 'rxjs';
 import * as os from 'os';
 import { CircuitBreaker } from './common/circuit-breaker';
+import { Bulkhead } from './common/bulkhead';
 import { retryWithBackoff } from './common/retry';
 
+// Mỗi phương thức gRPC nhận thêm metadata và tuỳ chọn (deadline) — Nest chuyển nguyên cho @grpc/grpc-js
+type Rpc<Req> = (data: Req, metadata?: Metadata, options?: { deadline?: Date }) => Observable<any>;
+
 interface InventoryGrpcService {
-  getShowtime(data: { showtimeId: string }): Observable<any>;
-  listSeats(data: { showtimeId: string }): Observable<any>;
-  listShowtimes(data: {}): Observable<any>;
-  resetData(data: any): Observable<any>;
+  getShowtime: Rpc<{ showtimeId: string }>;
+  listSeats: Rpc<{ showtimeId: string }>;
+  listShowtimes: Rpc<{}>;
+  resetData: Rpc<any>;
 }
 
 interface BookingGrpcService {
-  createBooking(data: { showtimeId: string; seatIds: string[]; userName: string; requestId?: string; email?: string }): Observable<any>;
-  getBooking(data: { bookingId: string }): Observable<any>;
-  createHold(data: { showtimeId: string; seatIds: string[]; userName: string; email: string; requestId?: string }): Observable<any>;
-  confirmHold(data: { holdId: string; paymentMethod: string }): Observable<any>;
-  releaseHold(data: { holdId: string }): Observable<any>;
-  lookupTickets(data: { email: string; code: string }): Observable<any>;
-  listRecent(data: { limit: number }): Observable<any>;
-  resetData(data: any): Observable<any>;
+  createBooking: Rpc<{ showtimeId: string; seatIds: string[]; userName: string; requestId?: string; email?: string }>;
+  getBooking: Rpc<{ bookingId: string }>;
+  createHold: Rpc<{ showtimeId: string; seatIds: string[]; userName: string; email: string; requestId?: string }>;
+  confirmHold: Rpc<{ holdId: string; paymentMethod: string }>;
+  releaseHold: Rpc<{ holdId: string }>;
+  lookupTickets: Rpc<{ email: string; code: string }>;
+  listRecent: Rpc<{ limit: number }>;
+  resetData: Rpc<any>;
 }
 
-// Hạn chót cho mỗi lời gọi gRPC: dịch vụ chết thì lỗi sau vài giây chứ không treo request mãi mãi
+// Hạn chót cho mỗi lời gọi gRPC: dịch vụ chết thì lỗi sau vài giây chứ không treo request mãi mãi.
+// Đây là deadline gRPC THẬT (header grpc-timeout): dịch vụ phía sau biết còn bao nhiêu thời gian và tự bỏ việc
+// khi gateway đã bỏ cuộc, thay vì tiếp tục giữ ghế cho một khách đã nhận 504.
 const GRPC_DEADLINE_MS = Number(process.env.GRPC_DEADLINE_MS || 3000);
-const call = <T>(obs: Observable<T>): Promise<T> => firstValueFrom(obs.pipe(timeout(GRPC_DEADLINE_MS)));
+const dl = () => ({ deadline: new Date(Date.now() + GRPC_DEADLINE_MS) });
+const meta = () => new Metadata();
+const call = <T>(obs: Observable<T>): Promise<T> => firstValueFrom(obs.pipe(timeout(GRPC_DEADLINE_MS + 200)));
+// Số yêu cầu GHI (giữ chỗ / thanh toán / huỷ / đặt vé) được chạy đồng thời qua một gateway; vượt -> 503 + Retry-After
+const MAX_INFLIGHT_WRITES = Number(process.env.MAX_INFLIGHT_WRITES || 48);
+const PROBE = '__probe__';
 
 @Injectable()
 export class GatewayService implements OnModuleInit {
@@ -36,8 +48,21 @@ export class GatewayService implements OnModuleInit {
 
   private readonly circuitThreshold = Number(process.env.CIRCUIT_FAILURE_THRESHOLD || 5);
   private readonly circuitResetMs = Number(process.env.CIRCUIT_RESET_MS || 30000);
-  private inventoryCircuit = new CircuitBreaker('inventory-grpc', this.circuitThreshold, this.circuitResetMs);
-  private bookingCircuit = new CircuitBreaker('booking-grpc', this.circuitThreshold, this.circuitResetMs);
+  // Mỗi breaker có yêu cầu thử nhẹ (tra một id không tồn tại -> NOT_FOUND = dịch vụ + CSDL trả lời được)
+  private readonly probeInventory = () => call(this.inventoryGrpc.getShowtime({ showtimeId: PROBE }, meta(), dl())).catch((e) => { throw this.mapGrpcError(e); });
+  private readonly probeBooking = () => call(this.bookingGrpc.getBooking({ bookingId: PROBE }, meta(), dl())).catch((e) => { throw this.mapGrpcError(e); });
+  private inventoryCircuit = new CircuitBreaker('inventory-grpc', this.circuitThreshold, this.circuitResetMs, 2, this.probeInventory);
+  // Tách breaker theo loại thao tác: tra vé / trang quản trị chậm không được làm khách mua vé bị từ chối
+  private bookingCircuit = new CircuitBreaker('booking-grpc', this.circuitThreshold, this.circuitResetMs, 2, this.probeBooking);
+  private bookingReadCircuit = new CircuitBreaker('booking-read-grpc', this.circuitThreshold, this.circuitResetMs, 2, this.probeBooking);
+  // Giới hạn tự thích nghi trong [4, MAX_INFLIGHT_WRITES]: giữ độ trễ dưới 1/2 hạn chót trên máy nhanh lẫn máy chậm.
+  // ADAPTIVE_LIMIT=false -> giới hạn cố định MAX_INFLIGHT_WRITES.
+  private writeBulkhead = new Bulkhead('booking-writes', MAX_INFLIGHT_WRITES, 1,
+    process.env.ADAPTIVE_LIMIT === 'false' ? undefined : { targetMs: GRPC_DEADLINE_MS / 2, minLimit: 4 });
+  // Ngăn RIÊNG cho thanh toán / huỷ đơn: lúc mở bán phim hot, cơn bão giữ ghế chỉ làm đầy ngăn giữ ghế; người đã giữ
+  // được ghế vẫn trả tiền được (trước đây dùng chung một ngăn -> chính họ bị 503 khi bấm thanh toán).
+  private payBulkhead = new Bulkhead('booking-payments', MAX_INFLIGHT_WRITES, 1,
+    process.env.ADAPTIVE_LIMIT === 'false' ? undefined : { targetMs: GRPC_DEADLINE_MS / 2, minLimit: 4 });
 
   constructor(
     @Inject('INVENTORY_PACKAGE') private readonly inventoryClient: ClientGrpc,
@@ -73,7 +98,7 @@ export class GatewayService implements OnModuleInit {
       return new HttpException({ statusCode: HttpStatus.GATEWAY_TIMEOUT, error: 'Gateway Timeout', message: `Dịch vụ không phản hồi trong ${GRPC_DEADLINE_MS} ms`, timestamp }, HttpStatus.GATEWAY_TIMEOUT);
     }
     if (code === 14) {
-      return new HttpException({ statusCode: HttpStatus.SERVICE_UNAVAILABLE, error: 'Service Unavailable', message, timestamp }, HttpStatus.SERVICE_UNAVAILABLE);
+      return new HttpException({ statusCode: HttpStatus.SERVICE_UNAVAILABLE, error: 'Service Unavailable', message, retryAfter: 1, timestamp }, HttpStatus.SERVICE_UNAVAILABLE);
     }
     return new HttpException({ statusCode: HttpStatus.INTERNAL_SERVER_ERROR, error: 'Internal Server Error', message, timestamp }, HttpStatus.INTERNAL_SERVER_ERROR);
   }
@@ -83,8 +108,8 @@ export class GatewayService implements OnModuleInit {
       () => retryWithBackoff(async () => {
         try {
           const [showtime, seatsRes] = await Promise.all([
-            call(this.inventoryGrpc.getShowtime({ showtimeId })),
-            call(this.inventoryGrpc.listSeats({ showtimeId })),
+            call(this.inventoryGrpc.getShowtime({ showtimeId }, meta(), dl())),
+            call(this.inventoryGrpc.listSeats({ showtimeId }, meta(), dl())),
           ]);
           return {
             success: true,
@@ -113,7 +138,7 @@ export class GatewayService implements OnModuleInit {
     return this.inventoryCircuit.execute(
       () => retryWithBackoff(async () => {
         try {
-          const res = await call(this.inventoryGrpc.listShowtimes({}));
+          const res = await call(this.inventoryGrpc.listShowtimes({}, meta(), dl()));
           return { success: true, showtimes: res.showtimes || [], gatewayHost: this.hostname, nodeId: this.nodeId, timestamp: new Date().toISOString() };
         } catch (err) {
           throw this.mapGrpcError(err);
@@ -133,71 +158,64 @@ export class GatewayService implements OnModuleInit {
 
   async bookTicket(showtimeId: string, seatIds: string[], userName: string, requestId?: string, email?: string) {
     console.log(`[API-GATEWAY] [HOST: ${this.hostname}] [TIME: ${new Date().toISOString()}] Forwarding booking user=${userName} seats=${seatIds.join(',')} requestId=${requestId || '-'} -> booking-lb (gRPC)`);
-    return this.bookingCircuit.execute(async () => {
-      try {
-        const result = await call(
-          this.bookingGrpc.createBooking({ showtimeId, seatIds, userName, requestId: requestId || '', email: email || '' }),
-        );
-        return { ...result, gatewayHost: this.hostname, nodeId: this.nodeId };
-      } catch (err) {
-        throw this.mapGrpcError(err);
-      }
-    }, () => {
-      // Mạch đang mở: từ chối ngay (fail-fast) thay vì để request treo chờ dịch vụ hỏng
-      throw new HttpException({
-        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
-        error: 'Circuit Breaker Open',
-        message: `Hệ thống đặt vé đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`,
-        timestamp: new Date().toISOString(),
-      }, HttpStatus.SERVICE_UNAVAILABLE);
-    });
+    return this.bookingCall(() => call(
+      this.bookingGrpc.createBooking({ showtimeId, seatIds, userName, requestId: requestId || '', email: email || '' }, meta(), dl()),
+    ));
   }
 
-  // Giữ chỗ / thanh toán / huỷ: đi qua circuit breaker của booking như đặt vé
-  private bookingCall(fn: () => Promise<any>) {
-    return this.bookingCircuit.execute(async () => {
+  /**
+   * Mọi lời gọi booking-service đi qua: bulkhead (chỉ với thao tác ghi) -> circuit breaker theo loại thao tác.
+   * Bulkhead đứng NGOÀI breaker: từ chối do đông khách không bao giờ làm mạch mở.
+   */
+  private bookingCall(fn: () => Promise<any>, kind: 'write' | 'pay' | 'read' = 'write') {
+    const circuit = kind === 'read' ? this.bookingReadCircuit : this.bookingCircuit;
+    const guarded = () => circuit.execute(async () => {
       try {
         return { ...(await fn()), gatewayHost: this.hostname, nodeId: this.nodeId };
       } catch (err) {
-        throw this.mapGrpcError(err);
+        throw err instanceof HttpException ? err : this.mapGrpcError(err);
       }
     }, () => {
+      // Mạch đang mở: từ chối ngay (fail-fast), báo client chờ đúng thời gian còn lại của mạch
+      const retryAfter = circuit.retryAfterSeconds();
       throw new HttpException({
         statusCode: HttpStatus.SERVICE_UNAVAILABLE,
         error: 'Circuit Breaker Open',
-        message: `Hệ thống đặt vé đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`,
+        message: `Hệ thống đặt vé đang gặp sự cố, vui lòng thử lại sau ${retryAfter} giây.`,
+        retryAfter,
         timestamp: new Date().toISOString(),
       }, HttpStatus.SERVICE_UNAVAILABLE);
     });
+    return kind === 'write' ? this.writeBulkhead.run(guarded) : kind === 'pay' ? this.payBulkhead.run(guarded) : guarded();
   }
 
   createHold(showtimeId: string, seatIds: string[], userName: string, email: string, requestId?: string) {
-    return this.bookingCall(() => call(this.bookingGrpc.createHold({ showtimeId, seatIds, userName, email, requestId: requestId || '' })));
+    return this.bookingCall(() => call(this.bookingGrpc.createHold({ showtimeId, seatIds, userName, email, requestId: requestId || '' }, meta(), dl())));
   }
 
   confirmHold(holdId: string, paymentMethod: string) {
     return this.bookingCall(async () => {
       const t0 = Date.now();
-      const res = await call(this.bookingGrpc.confirmHold({ holdId, paymentMethod }));
+      const res = await call(this.bookingGrpc.confirmHold({ holdId, paymentMethod }, meta(), dl()));
       // Dữ kiện cho chế độ demo của trang web: vé được ghi vào CSDL chính ở máy nào, mất bao lâu
       return { ...res, writtenTo: await this.currentPrimary(), tookMs: Date.now() - t0 };
-    });
+    }, 'pay');
   }
 
   releaseHold(holdId: string) {
-    return this.bookingCall(() => call(this.bookingGrpc.releaseHold({ holdId })));
+    return this.bookingCall(() => call(this.bookingGrpc.releaseHold({ holdId }, meta(), dl())), 'pay');
   }
 
   lookupTickets(email: string, code: string) {
     return this.bookingCall(async () => {
-      const res = await call(this.bookingGrpc.lookupTickets({ email, code }));
+      const res = await call(this.bookingGrpc.lookupTickets({ email, code }, meta(), dl()));
       return { tickets: res?.tickets || [] };
-    });
+    }, 'read');
   }
 
   listRecent(limit: number) {
     return this.bookingCall(async () => {
-      const res = await call(this.bookingGrpc.listRecent({ limit }));
+      const res = await call(this.bookingGrpc.listRecent({ limit }, meta(), dl()));
       return {
         tickets: res?.tickets || [],
         ticketsTotal: res?.ticketsTotal || 0,
@@ -205,7 +223,7 @@ export class GatewayService implements OnModuleInit {
         revenueToday: res?.revenueToday || 0,
         byNode: { node1: res?.byNode1 || 0, node2: res?.byNode2 || 0 },
       };
-    });
+    }, 'read');
   }
 
   // CSDL chính hiện tại (node1 | node2) theo pg-router của máy này, nhớ 1 giây
@@ -225,7 +243,7 @@ export class GatewayService implements OnModuleInit {
 
   async getBooking(bookingId: string) {
     try {
-      const result = await call(this.bookingGrpc.getBooking({ bookingId }));
+      const result = await call(this.bookingGrpc.getBooking({ bookingId }, meta(), dl()));
       return { ...result, gatewayHost: this.hostname, nodeId: this.nodeId };
     } catch (err) {
       throw this.mapGrpcError(err);
@@ -235,8 +253,8 @@ export class GatewayService implements OnModuleInit {
   async resetAllDemoData() {
     try {
       const [invReset, bookReset] = await Promise.all([
-        call(this.inventoryGrpc.resetData({})),
-        call(this.bookingGrpc.resetData({})),
+        call(this.inventoryGrpc.resetData({}, meta(), dl())),
+        call(this.bookingGrpc.resetData({}, meta(), dl())),
       ]);
       return {
         success: true,
@@ -259,7 +277,10 @@ export class GatewayService implements OnModuleInit {
       circuits: {
         inventory: this.inventoryCircuit.getMetrics(),
         booking: this.bookingCircuit.getMetrics(),
+        bookingRead: this.bookingReadCircuit.getMetrics(),
       },
+      bulkhead: this.writeBulkhead.getMetrics(),
+      payBulkhead: this.payBulkhead.getMetrics(),
       timestamp: new Date().toISOString(),
     };
   }

@@ -1,10 +1,23 @@
-# Tập dượt 3 "máy" trên 1 laptop: các nút RabbitMQ gặp nhau qua mạng Docker dùng chung
+# Tập dượt 3 "máy" trên 1 laptop: các thành phần gặp nhau qua mạng Docker dùng chung moviebook-lan
+# thay vì vòng qua host.docker.internal (bộ chuyển mạng của Docker Desktop: chậm ~5 lần, đuôi trễ 20+ ms,
+# và trục trặc là cả 3 nút cùng mất nhau). Dò sức khoẻ / bỏ phiếu / nhân bản vẫn đi đường cũ để lệnh
+# isolate (chặn cổng 55xx) vẫn mô phỏng đúng việc rút mạng máy 1.
 services:
   rabbitmq:
     networks:
       default:
       moviebook-lan:
         aliases: [rabbit-node1]
+  redis:
+    networks: [default, moviebook-lan]
+  pg-inv-node1:
+    networks: [default, moviebook-lan]
+  pg-book-node1:
+    networks: [default, moviebook-lan]
+  pg-router:
+    networks: [default, moviebook-lan]
+    environment:
+      ROUTE_DIAL: ${NODE1_IP}:5501=pg-inv-node1:5432,${NODE2_IP}:5511=pg-inv-node2:5432,${NODE1_IP}:5502=pg-book-node1:5432,${NODE2_IP}:5512=pg-book-node2:5432
 networks:
   moviebook-lan:
     external: true

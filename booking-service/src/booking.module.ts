@@ -8,6 +8,8 @@ import { BookingService } from './booking.service';
 import { Booking } from './entities/booking.entity';
 import { OutboxEvent } from './entities/outbox-event.entity';
 import { Hold } from './entities/hold.entity';
+import { ReconcileRun } from './entities/reconcile-run.entity';
+import { ReconcileService } from './reconcile.service';
 
 // Resolve proto path
 let protoPath = process.env.INVENTORY_PROTO_PATH;
@@ -30,10 +32,10 @@ if (!protoPath) {
       username: process.env.DB_USER || 'postgres',
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_NAME || 'booking_db',
-      entities: [Booking, OutboxEvent, Hold],
+      entities: [Booking, OutboxEvent, Hold, ReconcileRun],
       synchronize: true, // Auto-create tables for demo
     }),
-    TypeOrmModule.forFeature([Booking, OutboxEvent, Hold]),
+    TypeOrmModule.forFeature([Booking, OutboxEvent, Hold, ReconcileRun]),
     ClientsModule.register([
       {
         name: 'INVENTORY_PACKAGE',
@@ -61,6 +63,6 @@ if (!protoPath) {
     ]),
   ],
   controllers: [BookingController],
-  providers: [BookingService],
+  providers: [BookingService, ReconcileService],
 })
 export class BookingModule {}

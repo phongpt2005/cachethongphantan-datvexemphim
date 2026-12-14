@@ -1,9 +1,10 @@
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import * as os from 'os';
 import * as path from 'path';
 import { GatewayModule } from './gateway.module';
+import { RetryAfterFilter } from './common/retry-after.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(GatewayModule);
@@ -20,6 +21,12 @@ async function bootstrap() {
     }),
   );
 
+  // 503 do quá tải / mạch mở -> thêm header Retry-After
+  app.useGlobalFilters(new RetryAfterFilter(app.get(HttpAdapterHost).httpAdapter));
+
+  // Tắt tiến trình êm: Docker gửi SIGTERM -> ngừng nhận kết nối mới, chờ các yêu cầu đang chạy xong rồi mới thoát
+  app.enableShutdownHooks();
+
   // CORS chỉ mở cho các origin được khai báo (CORS_ORIGINS=https://a.com,https://b.com).
   // Website và trang quản trị được phục vụ cùng origin qua Frontend LB nên không cần CORS.
   const corsOrigins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
@@ -31,7 +38,7 @@ async function bootstrap() {
   const hostname = os.hostname();
   console.log(`========================================================================`);
   console.log(`🚀 [API-GATEWAY] [HOST: ${hostname}] started successfully on port ${port}`);
-  console.log(`   • Health Check   : GET  http://localhost:${port}/health`);
+  console.log(`   • Health Check   : GET  http://localhost:${port}/health  (/health/live, /health/ready)`);
   console.log(`   • View Movies    : GET  http://localhost:${port}/movies/1`);
   console.log(`   • Book Ticket    : POST http://localhost:${port}/booking`);
   console.log(`   • Reset Demo     : POST http://localhost:${port}/dev/reset`);

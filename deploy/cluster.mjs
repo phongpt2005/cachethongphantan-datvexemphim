@@ -8,7 +8,9 @@
 //   node deploy/cluster.mjs doctor                              kiểm tra máy: Docker, RAM, cổng, IP, đồng hồ (= clusterctl doctor)
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
 //   node deploy/cluster.mjs scale <N> [1|2|all]                 chạy N bản booking-service (1 laptop: mặc định cả 2 máy)
+//   node deploy/cluster.mjs policy                              (trên MÁY 1) áp lại policy RabbitMQ: giới hạn giao lại + hàng đợi thư hỏng
 //   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
+//   node deploy/cluster.mjs sync on|off                         (1 laptop) bật/tắt commit đồng bộ lúc chạy (demo mất vé khi cắt mạng)
 import { spawnSync, execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -31,6 +33,11 @@ function lanIps() {
 export function demoAdminToken(ip1, ip2, ip3) {
   return crypto.createHash('sha256').update(`ptit-cinema|${ip1}|${ip2}|${ip3}`).digest('hex').slice(0, 32);
 }
+// Mật khẩu Redis mặc định cho demo: cùng cách suy ra -> 3 máy giống nhau mà không cần chép tay.
+// Chạy thật: init ... --redis-password=<chuỗi bí mật>
+export function demoRedisPassword(ip1, ip2, ip3) {
+  return crypto.createHash('sha256').update(`ptit-cinema-redis|${ip1}|${ip2}|${ip3}`).digest('hex').slice(0, 24);
+}
 
 export function readEnv() {
   if (!fs.existsSync(ENV_FILE)) throw new Error('Chưa có deploy/cluster.env -> chạy: node deploy/cluster.mjs init <IP_MAY1> <IP_MAY2> <IP_NODE3>');
@@ -39,6 +46,10 @@ export function readEnv() {
   if (!env.ADMIN_TOKEN) { // cluster.env tạo từ bản cũ: bổ sung khoá quản trị
     env.ADMIN_TOKEN = demoAdminToken(env.NODE1_IP, env.NODE2_IP, env.NODE3_IP);
     fs.appendFileSync(ENV_FILE, `ADMIN_TOKEN=${env.ADMIN_TOKEN}\n`);
+  }
+  if (!env.REDIS_PASSWORD) { // bản cũ chưa có mật khẩu Redis: bổ sung (compose dựng lại Redis và các dịch vụ dùng nó)
+    env.REDIS_PASSWORD = demoRedisPassword(env.NODE1_IP, env.NODE2_IP, env.NODE3_IP);
+    fs.appendFileSync(ENV_FILE, `REDIS_PASSWORD=${env.REDIS_PASSWORD}\n`);
   }
   return env;
 }
@@ -77,9 +88,51 @@ async function waitHealthy(containers, timeoutS = 240) {
 }
 const GATE = { 1: ['pg-inv-node1', 'pg-book-node1'], 3: ['pg-inv-witness', 'pg-book-witness'] };
 
+function composeArgs(env, node) {
+  return ['compose', ...['docker-compose.yml', rehearsal(env) ? 'rehearsal.yml' : 'lan.yml'].flatMap((f) => ['-f', path.join(DIR, `node${node}`, f)]), '--env-file', ENV_FILE];
+}
 function compose(env, node, ...rest) {
-  const files = ['docker-compose.yml', rehearsal(env) ? 'rehearsal.yml' : 'lan.yml'].flatMap((f) => ['-f', path.join(DIR, `node${node}`, f)]);
-  run(['compose', ...files, '--env-file', ENV_FILE, ...rest]);
+  run([...composeArgs(env, node), ...rest]);
+}
+
+// `up` có thử lại: lần dựng đầu trên laptop đang build, một container có thể chết lần khởi động đầu
+// (vd. RabbitMQ đọc .erlang.cookie trước khi kịp đổi quyền -> eacces, restart policy tự chữa sau vài giây)
+// nhưng compose đã kết luận "dependency failed" và bỏ dở các container phía sau. `up -d` lặp lại là an toàn.
+async function composeUp(env, node, extra) {
+  for (let attempt = 1; ; attempt++) {
+    const r = spawnSync('docker', [...composeArgs(env, node), 'up', '-d', ...(attempt === 1 ? extra : [])], { stdio: 'inherit' });
+    if (r.status === 0) return;
+    if (attempt === 3) process.exit(r.status ?? 1);
+    console.log(`\n⚠ Node ${node}: compose chưa dựng xong (thường do một container chết ở lần khởi động đầu rồi tự lên lại). Thử lại sau 10 s (lần ${attempt + 1}/3)…`);
+    await new Promise((res) => setTimeout(res, 10_000));
+  }
+}
+
+/**
+ * Policy cho hàng đợi vé (cách chuẩn để đổi tham số hàng đợi ĐANG CHẠY — khai báo lại với tham số khác thì
+ * RabbitMQ từ chối PRECONDITION_FAILED và dịch vụ khởi động lại liên tục):
+ *   delivery-limit 20: một thông điệp làm consumer chết / bị giao lại quá 20 lần -> chuyển sang booking.confirmed.dlq
+ *   thay vì quay vòng mãi (thư độc). Thử lại có giãn cách do notification-service tự làm (hàng chờ có TTL).
+ * Policy lưu trong metadata của cụm RabbitMQ, áp một lần trên một nút là đủ cho cả 3.
+ */
+// Policy là của CẢ CỤM: áp qua nút RabbitMQ nào cũng được. Nút đầu tiên lên một mình chưa chạy hẳn (chờ nút khác vào cụm)
+// nên lệnh này được gọi sau nút CUỐI CÙNG của lượt `up`; trên 3 máy thật, máy lên sau cùng sẽ áp thành công.
+const RABBITS = ['rabbitmq-node1', 'rabbitmq-node2', 'rabbitmq-node3'];
+async function applyRabbitPolicy(candidates = RABBITS, tries = 20) {
+  const def = JSON.stringify({ 'delivery-limit': 20, 'dead-letter-exchange': '', 'dead-letter-routing-key': 'booking.confirmed.dlq' });
+  const local = candidates.filter((ct) => spawnSync('docker', ['inspect', ct], { stdio: 'ignore' }).status === 0);
+  let last = 'không có container RabbitMQ nào trên máy này';
+  for (let i = 0; i < tries && local.length; i++) {
+    for (const ct of local) {
+      const r = spawnSync('docker', ['exec', ct, 'rabbitmqctl', '-q', 'set_policy', '--apply-to', 'queues', '--priority', '10',
+        'booking-confirmed', '^booking\\.confirmed$', def], { encoding: 'utf8' });
+      if (r.status === 0) { console.log(`✔ RabbitMQ policy "booking-confirmed" (qua ${ct}): delivery-limit 20 → booking.confirmed.dlq`); return true; }
+      last = (r.stderr || r.stdout || '').trim().split('\n').find((l) => /error|Error/.test(l)) || (r.stderr || '').trim().split('\n')[0];
+    }
+    if (i < tries - 1) await new Promise((res) => setTimeout(res, 3000));
+  }
+  console.log(`✘ Chưa áp được policy RabbitMQ (${last}). Nút RabbitMQ chưa vào cụm thì đây là bình thường: lệnh up trên máy còn lại sẽ áp, hoặc chạy node deploy/cluster.mjs policy`);
+  return false;
 }
 
 // Thứ tự dựng: máy 1 (Primary) -> Node 3 (witness cần Primary) -> máy 2 (Standby clone từ Primary)
@@ -110,7 +163,17 @@ if (cmd === 'ip') {
   const old = fs.existsSync(ENV_FILE) ? /^ADMIN_TOKEN=(.+)$/m.exec(fs.readFileSync(ENV_FILE, 'utf8'))?.[1]?.trim() : '';
   const adminToken = given || old || demoAdminToken(ip1, ip2, ip3);
   if (!given && !old) console.log('⚠ ADMIN_TOKEN được suy ra từ IP (chỉ hợp cho demo). Chạy thật: init <IP1> <IP2> <IP3> --admin-token=<chuỗi bí mật>');
-  fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\nADMIN_TOKEN=${adminToken}\n`);
+  const givenRedis = args.find((a) => a.startsWith('--redis-password='))?.slice('--redis-password='.length);
+  const oldRedis = fs.existsSync(ENV_FILE) ? /^REDIS_PASSWORD=(.+)$/m.exec(fs.readFileSync(ENV_FILE, 'utf8'))?.[1]?.trim() : '';
+  const redisPassword = givenRedis || oldRedis || demoRedisPassword(ip1, ip2, ip3);
+  // 1 máy: cổng CSDL / Redis / RabbitMQ / pg-router chỉ mở trên 127.0.0.1 (các container vẫn tới được qua
+  // host.docker.internal) -> người cùng Wi-Fi quán cà phê không chạm được CSDL. Web (3000/3100/8090) vẫn mở cho điện thoại.
+  const bindIp = ip1 === REHEARSAL_HOST ? '127.0.0.1' : '0.0.0.0';
+  // Erlang cookie: ai biết cookie là chạy được lệnh tuỳ ý trên nút RabbitMQ -> không để trong git. Cụm mới: sinh ngẫu
+  // nhiên. cluster.env cũ chưa có: KHÔNG tự thêm (đổi cookie trên cụm đang chạy làm 3 nút không ghép cụm được nữa).
+  const oldCookie = fs.existsSync(ENV_FILE) ? /^RABBITMQ_ERLANG_COOKIE=(.+)$/m.exec(fs.readFileSync(ENV_FILE, 'utf8'))?.[1]?.trim() : '';
+  const cookie = oldCookie || (fs.existsSync(ENV_FILE) ? '' : crypto.randomBytes(24).toString('hex'));
+  fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\nADMIN_TOKEN=${adminToken}\nREDIS_PASSWORD=${redisPassword}\nBIND_IP=${bindIp}\n${cookie ? `RABBITMQ_ERLANG_COOKIE=${cookie}\n` : ''}`);
   console.log(`Đã ghi ${ENV_FILE}: máy 1=${ip1} máy 2=${ip2} Node 3=${ip3}${ip1 === ip2 && ip2 === ip3 ? '  (chế độ 1 laptop: các nút gọi nhau qua host.docker.internal, không phụ thuộc Wi-Fi)' : ''}`);
 } else if (cmd === 'up') {
   const env = readEnv();
@@ -124,9 +187,11 @@ if (cmd === 'ip') {
   }
   const list = nodes(args[0]);
   for (const n of list) {
-    compose(env, n, 'up', '-d', ...(args.includes('--no-build') ? [] : ['--build']));
+    await composeUp(env, n, args.includes('--no-build') ? [] : ['--build']);
     if (list.length > 1 && GATE[n]) await waitHealthy(GATE[n]);
   }
+  // Sau nút cuối cùng của lượt này: lúc đó RabbitMQ đã đủ đa số để chạy hẳn
+  await applyRabbitPolicy([`rabbitmq-node${list[list.length - 1]}`, ...RABBITS], list.length > 1 ? 40 : 10);
   // Dựng cả cụm trên 1 máy: chờ tới khi mọi thành phần đúng vai trò rồi in trạng thái
   if (list.length > 1) process.exit(ctl('status', '--wait=300'));
   console.log('\nXem trạng thái cả cụm: node deploy/clusterctl.mjs status   (theo dõi liên tục: watch)');
@@ -164,6 +229,18 @@ if (cmd === 'ip') {
   }
   console.log('Máy 2 chưa về Standby sau 2 phút — kiểm tra: node deploy/cluster.mjs status');
   process.exit(1);
+} else if (cmd === 'sync') {
+  // Bật/tắt commit đồng bộ khi đang chạy (demo "mất vé hay không": tắt -> isolate -> đếm vé mất; bật -> lặp lại).
+  // Chỉ đổi /tmp/sync_mode trong container CSDL trên máy này; sync_guard áp trong 1 s. Khởi động lại container
+  // là về giá trị SYNC_COMMIT trong cluster.env (mặc định on).
+  const mode = args[1];
+  if (!['on', 'off'].includes(mode)) { console.log('Dùng: node deploy/cluster.mjs sync on|off'); process.exit(1); }
+  const cts = ['pg-inv-node1', 'pg-book-node1', 'pg-inv-node2', 'pg-book-node2'];
+  for (const ct of cts) {
+    const r = spawnSync('docker', ['exec', ct, 'sh', '-c', `echo ${mode} > /tmp/sync_mode`], { encoding: 'utf8' });
+    console.log(`${r.status === 0 ? '✔' : '·'} ${ct}${r.status === 0 ? '' : ' (không có trên máy này)'}`);
+  }
+  console.log(mode === 'on' ? 'Commit đồng bộ: BẬT (vé đã báo thành công không mất khi Primary bị cô lập).' : 'Commit đồng bộ: TẮT (nhanh hơn, nhưng Primary bị cô lập vẫn báo thành công những vé sẽ mất).');
 } else if (cmd === 'isolate' || cmd === 'heal') {
   // Cô lập máy 1 khỏi máy 2 và Node 3 (như rút dây mạng máy 1), rồi nối lại.
   // Trên 1 laptop: chặn các cổng CSDL giữa nhóm container máy 1 và phần còn lại bằng iptables.
@@ -185,9 +262,20 @@ if (cmd === 'ip') {
   ];
   // Chạy song song, không chặn tiến trình (mỗi lệnh docker exec trên Windows mất ~1 s)
   const exec = (ct, script) => new Promise((done) => execFile('docker', ['exec', ct, 'sh', '-c', script], () => done()));
-  const cut = () => Promise.all(RULES.flatMap(([cts, ports]) => cts.map((ct) =>
-    // -C: luật đã có thì thôi -> chạy lại bao nhiêu lần cũng được (container vừa khởi động lại thì gắn lại ngay)
-    exec(ct, ports.map((p) => { const rule = `OUTPUT -p tcp -d ${ip} --dport ${p} -j DROP`; return `(iptables -C ${rule} 2>/dev/null || iptables -A ${rule})`; }).join(' && ')))));
+  // Đường dữ liệu đi thẳng (ROUTE_DIAL trong rehearsal.yml): pg-router gọi CSDL máy kia qua mạng Docker chung
+  // moviebook-lan, KHÔNG qua cổng máy chủ -> phải chặn cả theo IP container, nếu không router máy 2 vẫn ghi vào
+  // CSDL chính máy 1 "đã bị cô lập" (đúng các vé sẽ mất khi pg_rewind). Lỗi này lộ ra khi tự rà lại ROUTE_DIAL.
+  const lanIp = (ct) => new Promise((done) => execFile('docker', ['inspect', '-f', '{{with index .NetworkSettings.Networks "moviebook-lan"}}{{.IPAddress}}{{end}}', ct],
+    (err, out) => done(err ? '' : String(out).trim())));
+  const [inv1, book1, inv2, book2] = await Promise.all(['pg-inv-node1', 'pg-book-node1', 'pg-inv-node2', 'pg-book-node2'].map(lanIp));
+  const DIRECT = [['pg-router-node1', [inv2, book2]], ['pg-router-node2', [inv1, book1]]];
+  const rule = (r) => `(iptables -C ${r} 2>/dev/null || iptables -A ${r})`;
+  const cut = () => Promise.all([
+    ...RULES.flatMap(([cts, ports]) => cts.map((ct) =>
+      // -C: luật đã có thì thôi -> chạy lại bao nhiêu lần cũng được (container vừa khởi động lại thì gắn lại ngay)
+      exec(ct, ports.map((p) => rule(`OUTPUT -p tcp -d ${ip} --dport ${p} -j DROP`)).join(' && ')))),
+    ...DIRECT.filter(([, ips]) => ips.some(Boolean)).map(([ct, ips]) => exec(ct, ips.filter(Boolean).map((x) => rule(`OUTPUT -d ${x} -j DROP`)).join(' && '))),
+  ]);
   const heal = async () => {
     await Promise.all(RULES.flatMap(([cts]) => cts.map((ct) => exec(ct, 'iptables -F OUTPUT'))));
     console.log('\nĐã nối lại mạng máy 1. Khoảng 40 giây sau máy 1 tự về "Dự phòng"; sau đó chạy: node deploy/cluster.mjs failback');
@@ -237,6 +325,8 @@ if (cmd === 'ip') {
   const list = which === 'all' ? ['1', '2'] : ['1', '2'].includes(which) ? [which] : (console.error('Chọn máy: 1, 2 hoặc all'), process.exit(1));
   for (const node of list) compose(env, node, 'up', '-d', '--no-build', '--no-recreate', '--scale', `booking-service=${n}`, 'booking-service');
   console.log(`Đã đặt ${n} bản booking-service trên máy ${list.join(', ')}. Kiểm tra: trang quản trị → Thí nghiệm → Tải đặt vé song song (cột "Bản booking-service").`);
+} else if (cmd === 'policy') {
+  process.exit((await applyRabbitPolicy()) ? 0 : 1);
 } else if (cmd === 'status' || cmd === 'doctor') {
   process.exit(ctl(cmd, ...args));
 } else {

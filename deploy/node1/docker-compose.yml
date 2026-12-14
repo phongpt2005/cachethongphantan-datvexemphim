@@ -2,10 +2,10 @@
 # MÁY VẬT LÝ 1 — PRIMARY NODE: Primary ban đầu của 2 cụm CSDL + Redis Master + RabbitMQ #1
 #   Khởi động:  node deploy/cluster.mjs up 1      (đọc IP 3 máy từ deploy/cluster.env)
 #
-#   Cổng mở ra mạng LAN:
+#   Cổng mở ra mạng LAN (chạy 1 máy: cổng dữ liệu chỉ mở trên 127.0.0.1 — BIND_IP trong cluster.env):
 #     3000  API Gateway máy 1        8008  pg-router /status
 #     5501  PostgreSQL inventory     5502  PostgreSQL booking
-#     6379  Redis Master             15674 RabbitMQ UI
+#     6379  Redis Master             15674 RabbitMQ UI          5672  RabbitMQ AMQP
 # ==============================================================================
 name: node1
 
@@ -45,7 +45,9 @@ services:
       ADVERTISE_HOST: ${NODE1_IP}
       ADVERTISE_PORT: 5501
       PEERS: ${NODE2_IP}:5511
-    ports: ["5501:5432"]
+      WITNESS: ${NODE3_IP}:5503   # sync_guard: thấy trọng tài mới được hạ về bất đồng bộ
+      SYNC_COMMIT: ${SYNC_COMMIT:-on}
+    ports: ["${BIND_IP:-0.0.0.0}:5501:5432"]
     volumes: [pg_inv:/var/lib/postgresql/data]
 
   pg-book-node1:
@@ -61,7 +63,9 @@ services:
       ADVERTISE_HOST: ${NODE1_IP}
       ADVERTISE_PORT: 5502
       PEERS: ${NODE2_IP}:5512
-    ports: ["5502:5432"]
+      WITNESS: ${NODE3_IP}:5504   # sync_guard: thấy trọng tài mới được hạ về bất đồng bộ
+      SYNC_COMMIT: ${SYNC_COMMIT:-on}
+    ports: ["${BIND_IP:-0.0.0.0}:5502:5432"]
     volumes: [pg_book:/var/lib/postgresql/data]
 
   # Ứng dụng luôn ghi qua đây; router tự tìm Primary hiện tại của mỗi cụm
@@ -76,31 +80,35 @@ services:
       NODE_ID: node1
       PGPASSWORD: postgres
       ROUTES: 5432=${NODE1_IP}:5501,${NODE2_IP}:5511|${NODE3_IP}:5503;5433=${NODE1_IP}:5502,${NODE2_IP}:5512|${NODE3_IP}:5504
-    ports: ["8008:8008"]
+    ports: ["${BIND_IP:-0.0.0.0}:8008:8008"]
 
   # ---------------------------------------------------------------- Cache & Queue
   redis:
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     container_name: redis-node1
     restart: unless-stopped
-    command: redis-server --protected-mode no --maxmemory 128mb --maxmemory-policy allkeys-lru
-    ports: ["6379:6379"]
+    # Mật khẩu (REDIS_PASSWORD trong cluster.env): cổng 6379 mở ra LAN, không có mật khẩu thì ai cùng Wi-Fi
+    # cũng FLUSHALL hay REPLICAOF chiếm quyền được
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "exec redis-server --protected-mode no --maxmemory 128mb --maxmemory-policy allkeys-lru $${REDIS_PASSWORD:+--requirepass $$REDIS_PASSWORD --masterauth $$REDIS_PASSWORD}"]
+    ports: ["${BIND_IP:-0.0.0.0}:6379:6379"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning $${REDIS_PASSWORD:+-a $$REDIS_PASSWORD} ping | grep -q PONG"]
       interval: 3s
       timeout: 3s
       retries: 10
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:3.13-management-alpine   # ghim bản: 4.x đổi mặc định quorum queue (delivery-limit 20...)
     container_name: rabbitmq-node1
     hostname: rabbit-node1
     restart: unless-stopped
     cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
-      RABBITMQ_ERLANG_COOKIE: movie_booking_cluster_cookie_2026
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-movie_booking_cluster_cookie_2026}  # init sinh ngẫu nhiên; giá trị cũ chỉ còn cho cụm dựng trước đây
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]
-    ports: ["15674:15672"]
+    ports: ["${BIND_IP:-0.0.0.0}:15674:15672", "${BIND_IP:-0.0.0.0}:5672:5672"]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -122,10 +130,11 @@ services:
       DB_USER: postgres
       DB_PASSWORD: postgres
       DB_NAME: inventory_db
-      REDIS_MASTER_HOST: ${NODE1_IP}
+      REDIS_MASTER_HOST: redis   # Redis Master nằm ngay trên máy này: không vòng ra IP máy rồi quay lại
       REDIS_MASTER_PORT: 6379
       REDIS_LOCAL_HOST: redis
       REDIS_LOCAL_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       LOCK_STRATEGY: ${LOCK_STRATEGY:-pessimistic}
       PROTO_PATH: /app/shared/protos/inventory.proto
     volumes: [../../shared/protos:/app/shared/protos:ro]
@@ -152,7 +161,8 @@ services:
       DB_PASSWORD: postgres
       DB_NAME: booking_db
       INVENTORY_GRPC_URL: inventory-service:50052
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      # Broker tại chỗ trước, 2 broker máy khác để dự phòng (broker máy này chết vẫn gửi được sự kiện)
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE2_IP}:5682,amqp://guest:guest@${NODE3_IP}:5692
       INVENTORY_PROTO_PATH: /app/shared/protos/inventory.proto
       BOOKING_PROTO_PATH: /app/shared/protos/booking.proto
     volumes: [../../shared/protos:/app/shared/protos:ro]
@@ -167,7 +177,7 @@ services:
       retries: 30
 
   booking-lb:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: booking-lb-node1
     restart: unless-stopped
     volumes: [../nginx-booking.conf:/etc/nginx/nginx.conf:ro]
@@ -180,13 +190,14 @@ services:
     container_name: notification-node1
     environment:
       NODE_ID: node1
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE2_IP}:5682,amqp://guest:guest@${NODE3_IP}:5692
       # Email vé gửi tới hộp thư Mailpit trên Node 3
       SMTP_HOST: ${NODE3_IP}
       SMTP_PORT: 1025
       # Chống gửi email trùng: đánh dấu đơn đã gửi trong Redis Master, dùng chung cho dịch vụ email của cả 2 máy
       REDIS_HOST: ${NODE1_IP}
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     depends_on:
       rabbitmq: { condition: service_healthy }
 
@@ -211,6 +222,7 @@ services:
       NODE3_IP: ${NODE3_IP}
       # Nghe sự kiện "ghế đã đổi" (Redis pub/sub) để đẩy SSE tới trình duyệt
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       GRPC_DEADLINE_MS: 1500

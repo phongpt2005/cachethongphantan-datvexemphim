@@ -5,9 +5,9 @@
 #   • Frontend LB: điểm vào duy nhất cho client, vẫn sống khi máy 1 hoặc máy 2 chết
 #   Khởi động:  node deploy/cluster.mjs up 3      (sau khi máy 1 đã chạy)
 #
-#   Cổng mở ra mạng LAN:
+#   Cổng mở ra mạng LAN (chạy 1 máy: chỉ 8090 mở ra ngoài, cổng còn lại trên 127.0.0.1 — BIND_IP):
 #     8090  Frontend LB (client)     5503  Witness inventory    5504  Witness booking
-#     15694 RabbitMQ UI          8025  Hộp thư (Mailpit)    1025  SMTP
+#     15694 RabbitMQ UI          8025  Hộp thư (Mailpit)    1025  SMTP    5692  RabbitMQ AMQP
 # ==============================================================================
 name: node3
 
@@ -37,7 +37,7 @@ services:
       ADVERTISE_HOST: ${NODE3_IP}
       ADVERTISE_PORT: 5503
       PEERS: ${NODE1_IP}:5501,${NODE2_IP}:5511
-    ports: ["5503:5432"]
+    ports: ["${BIND_IP:-0.0.0.0}:5503:5432"]
     volumes: [pg_inv_witness:/var/lib/postgresql/data]
 
   pg-book-witness:
@@ -52,19 +52,19 @@ services:
       ADVERTISE_HOST: ${NODE3_IP}
       ADVERTISE_PORT: 5504
       PEERS: ${NODE1_IP}:5502,${NODE2_IP}:5512
-    ports: ["5504:5432"]
+    ports: ["${BIND_IP:-0.0.0.0}:5504:5432"]
     volumes: [pg_book_witness:/var/lib/postgresql/data]
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:3.13-management-alpine
     container_name: rabbitmq-node3
     hostname: rabbit-node3
     restart: unless-stopped
     cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
-      RABBITMQ_ERLANG_COOKIE: movie_booking_cluster_cookie_2026
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-movie_booking_cluster_cookie_2026}  # init sinh ngẫu nhiên; giá trị cũ chỉ còn cho cụm dựng trước đây
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]
-    ports: ["15694:15672"]
+    ports: ["${BIND_IP:-0.0.0.0}:15694:15672", "${BIND_IP:-0.0.0.0}:5692:5672"]
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -79,10 +79,13 @@ services:
     restart: unless-stopped
     environment:
       MP_MAX_MESSAGES: 2000
-    ports: ["8025:8025", "1025:1025"]
+      # Không tra DNS ngược IP của bên gửi trước khi chào: qua cổng publish của Docker Desktop, lần tra này treo ~8 s
+      # (quá greetingTimeout 3 s của notification) -> "Greeting never received", email không bao giờ đi.
+      MP_SMTP_DISABLE_RDNS: "true"
+    ports: ["${BIND_IP:-0.0.0.0}:8025:8025", "${BIND_IP:-0.0.0.0}:1025:1025"]
 
   frontend-lb:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: frontend-lb
     restart: unless-stopped
     environment:

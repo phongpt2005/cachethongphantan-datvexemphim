@@ -13,6 +13,8 @@ async function bootstrap() {
       urls: rmqUrl.split(','), // nút tại chỗ trước, nút máy khác để dự phòng
       queue: 'booking.confirmed',
       noAck: false, // Manual ACK ensures message durability when worker fails
+      // Mỗi tiến trình nhận tối đa 10 thông điệp chưa ack: không ôm cả hàng đợi, tải chia đều cho các bản sao
+      prefetchCount: Number(process.env.PREFETCH || 10),
       queueOptions: {
         durable: true,
         // Phải khai báo giống hệt bên booking-service (quorum queue, nhân bản Raft trên 3 nút)
@@ -21,6 +23,7 @@ async function bootstrap() {
     },
   });
 
+  app.enableShutdownHooks();
   await app.listen();
   console.log(`[NOTIFICATION-SERVICE] [HOST: ${hostname}] Worker started and listening on RabbitMQ queue: "booking.confirmed" (durable: true)`);
 }

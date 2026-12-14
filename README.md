@@ -150,11 +150,47 @@ node deploy/clusterctl.mjs roles        # chỉ bảng "ai đang làm gì": ai n
 node deploy/clusterctl.mjs watch        # theo dõi liên tục, đo thời gian gián đoạn thật khi failover (--every=0.5, --log, --for=60)
 node deploy/clusterctl.mjs events       # lịch sử đổi CSDL chính từ cả 2 pg-router
 node deploy/clusterctl.mjs doctor       # kiểm máy: RAM cho Docker, cổng bị chiếm, đồng hồ lệch, luật cô lập sót lại
+node deploy/clusterctl.mjs audit        # đối soát vé ↔ ghế: bất biến "không bán trùng", ghế mồ côi đã nhả, đơn trả tiền được ghi nốt (--now: chạy ngay)
+node deploy/clusterctl.mjs dlq          # email vé không gửi được (hàng đợi thư hỏng) và lý do; --replay để gửi lại sau khi sửa nguyên nhân
 ```
 
 Thêm `--json` để script khác đọc. Mã thoát: 0 khoẻ · 1 suy giảm · 2 nguy hiểm · 3 thiếu `cluster.env`. Trên Windows gõ gọn được: `deploy\clusterctl status`.
 
+**Cơ chế chịu lỗi mới** (chi tiết và lý do trong tài liệu đánh giá kiến trúc, mục "Rà soát lần 2"):
+
+| Cơ chế | Ở đâu | Làm gì |
+|---|---|---|
+| Kết quả ghi "không rõ" | booking-service | Failover rơi giữa saga: chỉ nhả ghế khi đọc được CSDL 2 lần và chắc chắn chưa có vé; không rõ thì giữ ghế, client gửi lại cùng mã |
+| Đối soát định kỳ (60 s) | booking-service | Ghi nốt vé cho đơn đã trả tiền, nhả ghế mồ côi sau 2 phút, kiểm bất biến "mỗi vé đúng một ghế" |
+| Deadline lan truyền | gateway → booking → inventory | Deadline gRPC thật; booking không bắt đầu việc khi gateway sắp bỏ cuộc |
+| Bulkhead tự thích nghi + Retry-After | gateway | Giới hạn yêu cầu ghi đồng thời tự điều chỉnh (AIMD theo độ trễ) trong [4, `MAX_INFLIGHT_WRITES`=48]; vượt thì 503 ngay kèm `Retry-After`, breaker không đếm. Đo trên laptop: 600 yêu cầu cùng lúc vào 1 suất → 0 lỗi 504, breaker vẫn đóng |
+| Breaker HALF_OPEN 1 yêu cầu + tự thử | gateway | Tách breaker ghi / đọc; mạch tự đóng nhờ yêu cầu thử nhẹ, không cần khách |
+| Ngân sách thử lại | gateway | Chỉ thử lại 503/mất kết nối, tối đa ~10% số yêu cầu |
+| LB không khuếch đại | Frontend LB | Chỉ chuyển máy khi chưa gửi được / 502 / 503; giữ `X-Request-Id` của client; 429 kèm `Retry-After` |
+| Cache có thế hệ + mốc WAL | inventory | Không ghi sơ đồ ghế cũ vào cache; bản sao chưa bắt kịp thì đọc CSDL chính |
+| Outbox theo hợp đồng thuê | booking-service | Không giữ giao dịch / khoá dòng trong lúc chờ RabbitMQ |
+| Thử lại có bậc + DLQ | notification-service | 5 s → 30 s → 5 phút (≈33 phút), lỗi vĩnh viễn vào `booking.confirmed.dlq`; prefetch 10 |
+| Policy hàng đợi | `cluster.mjs up` / `policy` | `delivery-limit` 20 chặn thư độc quay vòng |
+| Bản sao tự sao chép lại | entrypoint Postgres | Standby thiếu WAL quá xa tự clone lại; `hot_standby_feedback`, trễ phát lại tối đa 5 s |
+| 3 broker cho mỗi dịch vụ | compose | `RABBITMQ_URL` liệt kê đủ 3 nút (AMQP 5672/5682/5692) |
+| Redis có mật khẩu, cổng dữ liệu chỉ trên 127.0.0.1 khi chạy 1 máy | `cluster.env` | `REDIS_PASSWORD`, `BIND_IP`, `RABBITMQ_ERLANG_COOKIE` (ngẫu nhiên, không còn trong git) do `init` ghi |
+| Đường dữ liệu đi thẳng khi chạy 1 máy | `rehearsal.yml`, pg-router `ROUTE_DIAL` | Kết nối ghi đi mạng Docker chung thay vì vòng `host.docker.internal` (p95 truy vấn 27 ms → 2 ms, đặt 1 vé 300–760 ms → 50–80 ms); dò sức khoẻ/bỏ phiếu vẫn đi đường cũ ; `isolate` chặn cả đường đi thẳng này (theo IP container) |
+| Commit đồng bộ có bảo vệ | entrypoint Postgres (`sync_guard`) | Bản sao sống thì `synchronous_standby_names = ANY 1 (…)`: vé chỉ báo thành công khi đã có ở 2 máy. Bản sao mất ≥ `SYNC_DEGRADE_S` (6 s) **và** máy chính vẫn thấy trọng tài thì hạ về bất đồng bộ để bán tiếp; không thấy trọng tài (có thể chính mình bị cô lập) thì giữ đồng bộ. Tắt/bật lúc chạy: `cluster.mjs sync off/on`; mặc định theo `SYNC_COMMIT` (on) |
+| Ngăn thanh toán riêng | gateway | Thanh toán/huỷ giữ chỗ có bulkhead riêng: bão giữ ghế không chặn người đã giữ được ghế trả tiền |
+| Báo cần hoàn tiền | job đối soát | Đơn đã trả tiền mà hết hạn trước khi ra vé được đánh EXPIRED và ghi vào danh sách cần hoàn tiền (`clusterctl audit`) |
+
 Lệnh hỗ trợ: `node demo/00-preflight.mjs` (kiểm tra cụm) · `node deploy/cluster.mjs failback` (đưa CSDL chính về Máy 1) · `node deploy/cluster.mjs isolate` (cắt mạng Máy 1, Enter để nối lại; `heal` nếu lỡ tắt).
+
+**Kiểm chứng tự động:**
+
+```bash
+cd api-gateway && npm test                      # 24 bài đơn vị: breaker, bulkhead tự thích nghi, ngân sách thử lại, Retry-After
+node deploy/test/verify.mjs                     # cụm đang chạy: health, đặt vé đầu-cuối, đọc thấy lần ghi của mình, commit đồng bộ, quá tải, ngăn thanh toán, outbox, email
+node deploy/test/chaos.mjs isolate --seed=7     # khách đặt vé liên tục + cắt mạng máy 1, rồi đếm vé đã báo 201 mà bị mất và ghế bị bán 2 lần
+node deploy/test/chaos.mjs kill:pg-book-node1   # như trên nhưng giết hẳn CSDL chính (mất điện); stop:<container> = tắt êm
+```
+
+`chaos.mjs` ghi mỗi yêu cầu thành 1 trong 3 kết cục (thành công / bị từ chối / chưa rõ) vào `chaos-history.json` và thoát mã 1 nếu có vi phạm. Số đo khi cắt mạng máy 1 dưới tải: nhân bản bất đồng bộ mất **14/145** vé đã báo thành công; commit đồng bộ có bảo vệ: xem tài liệu đánh giá kiến trúc, mục "Rà soát lần 3".
 
 Demo bổ trợ lý thuyết Chương 3 (luồng, container): `demo/extra-chuong3/`, chạy với `docker-compose.yml` gốc.
 

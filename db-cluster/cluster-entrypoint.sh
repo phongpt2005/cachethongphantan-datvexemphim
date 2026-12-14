@@ -25,9 +25,19 @@ set -euo pipefail
 export PGDATA="${PGDATA:-/var/lib/postgresql/data}"
 CONF=/etc/repmgr.conf
 BIN=/usr/lib/postgresql/15/bin
+# hot_standby_feedback: Primary giữ lại phiên bản dòng mà truy vấn đọc trên Standby còn dùng -> giờ mở bán
+#   (ghế cập nhật dồn dập + VACUUM) Standby không huỷ truy vấn đọc ("conflict with recovery").
+# max_standby_streaming_delay=5s: xung đột còn lại thì Standby chỉ hoãn phát lại WAL tối đa 5 s (mặc định 30 s
+#   -> sơ đồ ghế đọc ở máy 2 có thể cũ tới 30 s).
+# wal_keep_size: Primary giữ tối thiểu chừng này WAL cho Standby vắng mặt (laptop máy 2 ngủ) bắt kịp khi quay lại;
+#   vắng lâu hơn nữa thì standby_gap_watch bên dưới tự sao chép lại.
 PG_OPTS=(-c shared_preload_libraries=repmgr -c wal_level=replica -c wal_log_hints=on
          -c max_wal_senders=10 -c max_replication_slots=10 -c hot_standby=on
-         -c wal_keep_size=256MB -c listen_addresses=* -c hba_file=/etc/postgresql/pg_hba.conf)
+         -c hot_standby_feedback=on -c max_standby_streaming_delay=5s
+         -c wal_keep_size=${WAL_KEEP_SIZE:-1GB} -c listen_addresses=* -c hba_file=/etc/postgresql/pg_hba.conf
+         -c wal_receiver_status_interval=1s)
+# wal_receiver_status_interval=1s: bản sao báo vị trí đã nhận mỗi giây -> sync_guard biết bản sao còn sống hay không
+#   trong ~5 s (mặc định 10 s; còn trạng thái "streaming" thì treo tới wal_sender_timeout 60 s khi bị cắt mạng).
 
 log() { echo "[cluster:${NODE_NAME}] $*" >&2; }
 as_pg() { gosu postgres "$@"; }
@@ -56,7 +66,7 @@ write_repmgr_conf() {
   cat > "$CONF" <<EOF
 node_id=${NODE_ID}
 node_name='${NODE_NAME}'
-conninfo='host=${ADVERTISE_HOST} port=${ADVERTISE_PORT} user=repmgr dbname=repmgr password=${REPMGR_PASSWORD} connect_timeout=2'
+conninfo='host=${ADVERTISE_HOST} port=${ADVERTISE_PORT} user=repmgr dbname=repmgr password=${REPMGR_PASSWORD} connect_timeout=2 application_name=${NODE_NAME}'
 data_directory='${PGDATA}'
 pg_bindir='${BIN}'
 location='${LOCATION}'
@@ -101,17 +111,40 @@ start_postgres() {
   fi
   PG_PID=$!
   until pg_isready -h 127.0.0.1 -q; do
-    kill -0 "$PG_PID" 2>/dev/null || { log "PostgreSQL thoát khi khởi động"; exit 1; }
+    if ! kill -0 "$PG_PID" 2>/dev/null; then
+      log "PostgreSQL thoát khi khởi động"
+      # Bản sao không khởi động được 2 lần liên tiếp = dữ liệu tại chỗ hỏng hẳn, thử lại y hệt chỉ lặp vô hạn.
+      # Gặp thật sau failback: pg_rewind báo thành công nhưng PostgreSQL dừng với "requested timeline 3 does not
+      # contain minimum recovery point … on timeline 1". Đánh dấu .reclone để lần sau sao chép lại từ Primary.
+      if [ -f "$PGDATA/standby.signal" ]; then
+        local n=$(( $(cat "$PGDATA/.startfail" 2>/dev/null || echo 0) + 1 ))
+        echo "$n" > "$PGDATA/.startfail"
+        [ "$n" -ge 2 ] && { touch "$PGDATA/.reclone"; log "bản sao khởi động lỗi $n lần liên tiếp -> lần sau sao chép lại toàn bộ"; }
+      fi
+      exit 1
+    fi
     sleep 1
   done
+  rm -f "$PGDATA/.startfail"
 }
 
 clone_from() {
   local src=$1
   log "CLONE dữ liệu từ Primary $src (repmgr standby clone)"
-  rm -rf "${PGDATA:?}"/* && mkdir -p "$PGDATA" && chown postgres:postgres "$PGDATA" && chmod 700 "$PGDATA"
+  # Xoá sạch CẢ file ẩn (vd. dấu .reclone): "rm -rf $PGDATA/*" bỏ sót chúng -> repmgr từ chối vì thư mục
+  # "không rỗng" và container khởi động lại mãi (gặp thật khi thử bản sao tụt quá xa)
+  mkdir -p "$PGDATA" && find "${PGDATA:?}" -mindepth 1 -delete && chown postgres:postgres "$PGDATA" && chmod 700 "$PGDATA"
   PGPASSWORD="$REPMGR_PASSWORD" as_pg repmgr -h "${src%%:*}" -p "${src##*:}" -U repmgr -d repmgr -f "$CONF" \
     standby clone --fast-checkpoint
+}
+
+# Nguồn WAL của bản sao, LUÔN kèm application_name = tên nút: commit đồng bộ "ANY 1 (tên…)" chỉ nhận xác nhận
+# từ bản sao đúng tên. "pg_rewind -R" và repmgr tự ghi primary_conninfo KHÔNG có tên (bản sao hiện là
+# "walreceiver") -> gặp thật sau failback: bản sao không được tính, commit đồng bộ phải hạ về bất đồng bộ.
+set_primary_conninfo() {
+  local src=$1
+  sed -i '/^primary_conninfo/d' "$PGDATA/postgresql.auto.conf"
+  echo "primary_conninfo = 'host=${src%%:*} port=${src##*:} user=repmgr application_name=''${NODE_NAME}'' password=${REPMGR_PASSWORD} connect_timeout=2'" >> "$PGDATA/postgresql.auto.conf"
 }
 
 # Nút từng là Primary nhưng cụm đã có Primary mới -> tua lại WAL rồi theo Primary mới
@@ -124,6 +157,7 @@ rejoin_as_standby() {
     log "pg_rewind thất bại -> sao chép lại toàn bộ"
     clone_from "$src"
   fi
+  set_primary_conninfo "$src"
 }
 
 # Timeline hiện hành: Primary đọc từ tên file WAL đang ghi (đổi NGAY khi thăng cấp, còn
@@ -148,6 +182,90 @@ fencing_watchdog() {
         return
       fi
     done
+  done
+}
+
+# Bản sao tụt quá xa: đoạn WAL nó cần đã bị Primary xoá -> nó thử lại mãi mà không bao giờ bắt kịp, cụm âm thầm
+# chạy với đúng MỘT bản dữ liệu. Phát hiện: không streaming liên tục 60 s, Primary vẫn liên lạc được, và vị trí WAL
+# bản sao cần nằm TRƯỚC đoạn WAL cũ nhất Primary còn giữ -> đánh dấu .reclone, dừng PostgreSQL; container khởi
+# động lại và sao chép lại toàn bộ từ Primary.
+wal_gap() {  # $1 = host:port của Primary; trả 0 nếu Primary không còn đoạn WAL bản sao cần
+  local lsn need oldest
+  lsn=$(psql -h 127.0.0.1 -U postgres -tAc "select pg_last_wal_replay_lsn()" 2>/dev/null) || return 1
+  [ -n "$lsn" ] || return 1
+  # LSN X/Y -> phần sau timeline của tên đoạn WAL: %08X (X) %08X (Y / 16 MB)
+  need=$(printf '%08X%08X' "0x${lsn%%/*}" "$(( 0x${lsn##*/} / 0x1000000 ))")
+  oldest=$(psql "$(peer_conninfo "$1")" -tAc "select min(substr(name, 9, 16)) from pg_ls_waldir() where name ~ '^[0-9A-F]{24}\$'" 2>/dev/null) || return 1
+  [ -n "$oldest" ] && [[ "$need" < "$oldest" ]]
+}
+
+standby_gap_watch() {
+  local idle=0 primary
+  while sleep 15; do
+    [ "$(psql -h 127.0.0.1 -U postgres -tAc 'select pg_is_in_recovery()' 2>/dev/null)" = "t" ] || { idle=0; continue; }
+    if [ "$(psql -h 127.0.0.1 -U postgres -tAc "select count(*) from pg_stat_wal_receiver where status = 'streaming'" 2>/dev/null)" = "1" ]; then
+      idle=0; continue
+    fi
+    idle=$((idle + 1))
+    [ "$idle" -ge 4 ] || continue
+    primary=$(find_peer_primary) || continue
+    if wal_gap "$primary"; then
+      log "STANDBY không nhận được WAL $((idle * 15)) s và Primary $primary đã xoá đoạn WAL cần thiết -> sao chép lại toàn bộ"
+      touch "$PGDATA/.reclone"
+      kill -INT "$PG_PID" 2>/dev/null || true
+      return
+    fi
+  done
+}
+
+# ------------------------------------------------------------------------------------------------------------
+# COMMIT ĐỒNG BỘ CÓ BẢO VỆ (giống synchronous_mode của Patroni, bản không "strict"):
+#   - Bản sao còn sống và đã bắt kịp (state = streaming, báo về trong 5 s)  -> synchronous_standby_names = ANY 1 (...)
+#     Primary chỉ báo COMMIT xong khi bản sao đã ghi WAL xuống đĩa. Primary bị CÔ LẬP không còn ai xác nhận nên
+#     không báo thành công được lệnh ghi nào -> không còn "vé đã trả 201 rồi biến mất sau pg_rewind" (RPO = 0).
+#   - Bản sao mất quá SYNC_DEGRADE_S giây VÀ mình vẫn thấy trọng tài (tức bản sao chết thật, không phải mình bị cô lập)
+#     -> chuyển về bất đồng bộ để vẫn bán vé được với một bản dữ liệu. Không thấy trọng tài -> giữ nguyên đồng bộ:
+#     thà ngừng ghi còn hơn ghi vào dữ liệu sắp bị tua lại.
+#   - Bản sao quay lại và bắt kịp -> bật đồng bộ lại.
+# Bật/tắt khi demo (so sánh mất vé): ghi on|off vào /tmp/sync_mode trong container (cluster.mjs sync on|off).
+# Giá phải trả: mỗi COMMIT thêm một vòng mạng tới bản sao; bản sao chết thì lệnh ghi khựng tối đa SYNC_DEGRADE_S giây.
+# Lưu ý: KHÔNG dùng statement_timeout để "chữa" lệnh treo: huỷ (cancel) một COMMIT đang chờ bản sao làm PostgreSQL
+#   trả THÀNH CÔNG cho client kèm cảnh báo "committed locally" -> mất đúng tính chất cần giữ.
+# ------------------------------------------------------------------------------------------------------------
+SYNC_DEGRADE_S=${SYNC_DEGRADE_S:-6}
+witness_ok() { [ -z "${WITNESS:-}" ] && return 0; psql "$(peer_conninfo "$WITNESS")" -tAc 'select 1' >/dev/null 2>&1; }
+sync_guard() {
+  local lost=0 mode alive cur want names
+  while sleep 1; do
+    [ "$(psql -h 127.0.0.1 -U postgres -tAc 'select pg_is_in_recovery()' 2>/dev/null)" = "f" ] || { lost=0; continue; }
+    mode=$(cat /tmp/sync_mode 2>/dev/null || echo "${SYNC_COMMIT:-on}")
+    cur=$(psql -h 127.0.0.1 -U postgres -tAc 'show synchronous_standby_names' 2>/dev/null) || continue
+    if [ "$mode" != "on" ]; then
+      want=""
+    else
+      # Chỉ đếm bản sao mang ĐÚNG tên nằm trong danh sách đồng bộ. Gặp thật: sau failback, repmgr nối lại bản sao
+      # với application_name=walreceiver; nếu đếm mọi bản sao đang streaming thì vòng này tưởng "có bản sao" nên giữ
+      # đồng bộ, trong khi không bản sao nào khớp tên -> mọi COMMIT treo ở SyncRep mãi.
+      names=$(psql -h 127.0.0.1 -U postgres -d repmgr -tAc "select string_agg(quote_ident(node_name), ',' order by node_id) from repmgr.nodes where type <> 'witness' and node_name <> '${NODE_NAME}'" 2>/dev/null) || continue   # tên mình không bao giờ xác nhận được
+      alive=$(psql -h 127.0.0.1 -U postgres -d repmgr -tAc "select count(*) from pg_stat_replication r where r.state = 'streaming' and now() - coalesce(r.reply_time, '-infinity') < interval '5 seconds' and r.application_name in (select node_name from repmgr.nodes where type <> 'witness' and node_name <> '${NODE_NAME}')" 2>/dev/null) || continue
+      if [ "${alive:-0}" -ge 1 ] && [ -n "$names" ]; then
+        lost=0
+        want="ANY 1 ($names)"
+      else
+        lost=$((lost + 1))
+        [ -n "$cur" ] || continue                    # đang bất đồng bộ sẵn
+        [ "$lost" -ge "$SYNC_DEGRADE_S" ] || continue
+        if ! witness_ok; then
+          [ "$lost" = "$SYNC_DEGRADE_S" ] && log "mất bản sao VÀ mất trọng tài -> có thể chính mình bị cô lập: GIỮ commit đồng bộ (lệnh ghi chờ, không báo thành công)"
+          continue
+        fi
+        want=""
+      fi
+    fi
+    if [ "$cur" != "$want" ]; then
+      psql -h 127.0.0.1 -U postgres -qc "ALTER SYSTEM SET synchronous_standby_names = '$want'" -c 'select pg_reload_conf()' >/dev/null 2>&1 &&
+        log "commit đồng bộ: '${cur}' -> '${want}'$([ -z "$want" ] && [ "$mode" = on ] && echo " (bản sao mất ${lost} s, vẫn thấy trọng tài: bán tiếp với 1 bản dữ liệu)")"
+    fi
   done
 }
 
@@ -177,15 +295,21 @@ else
     else
       clone_from "$(wait_peer_primary)"
     fi
+  elif [ -f "$PGDATA/.reclone" ] && primary=$(find_peer_primary); then
+    log "lần chạy trước phát hiện thiếu WAL -> sao chép lại từ Primary $primary"
+    clone_from "$primary"
+    rm -f "$PGDATA/.reclone"
   elif [ ! -f "$PGDATA/standby.signal" ]; then
     if primary=$(find_peer_primary); then rejoin_as_standby "$primary"; fi
   elif primary=$(find_peer_primary); then
     # IP các máy có thể đã đổi (Wi-Fi cấp IP mới) -> luôn trỏ lại nguồn WAL về Primary hiện tại
-    sed -i '/^primary_conninfo/d' "$PGDATA/postgresql.auto.conf"
-    echo "primary_conninfo = 'host=${primary%%:*} port=${primary##*:} user=repmgr application_name=''${NODE_NAME}'' password=${REPMGR_PASSWORD} connect_timeout=2'" >> "$PGDATA/postgresql.auto.conf"
+    set_primary_conninfo "$primary"
     log "STANDBY nhận WAL từ Primary $primary"
   fi
 
+  # Luôn khởi động ở chế độ bất đồng bộ: postgresql.auto.conf được chép theo khi clone / pg_rewind, mà một Primary
+  # vừa thăng cấp còn để "ANY 1" trong khi chưa có bản sao nào sẽ treo mọi lệnh ghi. sync_guard bật lại khi đủ điều kiện.
+  sed -i '/^synchronous_standby_names/d' "$PGDATA/postgresql.auto.conf" 2>/dev/null || true
   start_postgres
   if [ "$(psql -h 127.0.0.1 -U postgres -tAc 'select pg_is_in_recovery()')" = "t" ]; then
     log "đang chạy vai trò STANDBY (chỉ đọc, nhận WAL streaming)"
@@ -206,6 +330,8 @@ log "khởi động repmgrd (giám sát + tự động failover)"
   done ) &
 REPMGRD_PID=$!
 [ "$NODE_ROLE" = "data" ] && fencing_watchdog &
+[ "$NODE_ROLE" = "data" ] && standby_gap_watch &
+[ "$NODE_ROLE" = "data" ] && sync_guard &
 
 wait -n "$PG_PID" "$REPMGRD_PID"
 code=$?
