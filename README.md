@@ -94,7 +94,7 @@ graph TD
 
 ```bash
 node deploy/cluster.mjs init --rehearsal
-node deploy/cluster.mjs up all
+node deploy/cluster.mjs up all          # tự kiểm máy trước (RAM, cổng), dựng lần lượt, chờ tới khi cụm khoẻ
 node demo/00-preflight.mjs
 ```
 
@@ -106,7 +106,7 @@ node deploy/cluster.mjs init <IP_MAY_1> <IP_MAY_2> <IP_NODE_3>  # chạy trên C
 node deploy/cluster.mjs up 1                                   # MÁY 1: Primary + Redis Master + RabbitMQ #1
 node deploy/cluster.mjs up 3                                   # NODE 3: Witness ×2 + RabbitMQ #3 + Frontend LB
 node deploy/cluster.mjs up 2                                   # MÁY 2: Standby + Redis Replica + RabbitMQ #2
-node deploy/cluster.mjs status                                 # ai đang là Primary, quorum mấy/3
+node deploy/clusterctl.mjs status                              # nút nào sống/chết, ai đang giữ vai trò gì
 node deploy/cluster.mjs failback                               # (máy 1) đưa Primary về máy 1 sau demo failover
 node demo/00-preflight.mjs                                     # kiểm tra toàn cụm
 ```
@@ -141,6 +141,18 @@ Demo thực hiện ngay trên website: đặt vé như khách thật, tắt dị
 | `http://localhost:3000/` · `http://localhost:3100/` | Cùng website nhưng vào thẳng Máy 1 / Máy 2 |
 | `http://localhost:8090/admin` | Trang quản trị rạp: vai trò CSDL của từng máy, quyền ghi, RabbitMQ, hàng đợi email, vé bán gần đây (đăng nhập bằng `ADMIN_TOKEN`) |
 | `http://localhost:8025/` | Hộp thư (Mailpit): email vé có mã QR do notification-service gửi |
+
+**Xem cụm từ dòng lệnh** (không cần trang quản trị; chạy được trên bất kỳ máy nào trong 3 máy):
+
+```bash
+node deploy/clusterctl.mjs status       # từng máy, từng thành phần: sống/chết, Primary/Standby, timeline, cảnh báo kèm cách xử lý
+node deploy/clusterctl.mjs roles        # chỉ bảng "ai đang làm gì": ai nhận ghi, bản sao, trọng tài, Redis Master, leader hàng đợi
+node deploy/clusterctl.mjs watch        # theo dõi liên tục, đo thời gian gián đoạn thật khi failover (--every=0.5, --log, --for=60)
+node deploy/clusterctl.mjs events       # lịch sử đổi CSDL chính từ cả 2 pg-router
+node deploy/clusterctl.mjs doctor       # kiểm máy: RAM cho Docker, cổng bị chiếm, đồng hồ lệch, luật cô lập sót lại
+```
+
+Thêm `--json` để script khác đọc. Mã thoát: 0 khoẻ · 1 suy giảm · 2 nguy hiểm · 3 thiếu `cluster.env`. Trên Windows gõ gọn được: `deploy\clusterctl status`.
 
 Lệnh hỗ trợ: `node demo/00-preflight.mjs` (kiểm tra cụm) · `node deploy/cluster.mjs failback` (đưa CSDL chính về Máy 1) · `node deploy/cluster.mjs isolate` (cắt mạng Máy 1, Enter để nối lại; `heal` nếu lỡ tắt).
 

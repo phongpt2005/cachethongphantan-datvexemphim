@@ -15,6 +15,10 @@ x-pg-node: &pg-node
   image: movie-booking/pg-repmgr:15
   restart: unless-stopped
   cap_add: [NET_ADMIN]   # cho phép chèn luật iptables khi demo "đứt mạng"
+  # Ưu tiên CPU cho tầng dữ liệu/điều phối (mặc định 1024): khi chạy tải trên cùng laptop, lần dò
+  # sức khoẻ CSDL không bị app chiếm CPU tới mức quá hạn -> tránh failover giả
+  cpu_shares: 2048
+  stop_grace_period: 30s   # đủ thời gian checkpoint và tắt sạch, không bị SIGKILL sau 10 s
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
     interval: 3s
@@ -64,6 +68,7 @@ services:
     image: movie-booking/pg-router:latest
     container_name: pg-router-node2
     restart: unless-stopped
+    cpu_shares: 2048   # dò sức khoẻ CSDL đúng nhịp 1 s kể cả khi laptop đang chạy tải
     cap_add: [NET_ADMIN]
     environment:
       NODE_ID: node2
@@ -89,6 +94,7 @@ services:
     container_name: rabbitmq-node2
     hostname: rabbit-node2
     restart: unless-stopped
+    cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
       RABBITMQ_ERLANG_COOKIE: movie_booking_cluster_cookie_2026
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]

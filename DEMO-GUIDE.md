@@ -22,14 +22,14 @@ Khi được hỏi "1 máy thì sao gọi là phân tán", trả lời: *các nh
 
 ### Một lần
 1. **Đồng hồ Windows phải đúng giờ**: Settings → Time & language → Date & time → bật *Set time automatically* → **Sync now**. Đồng hồ sai thì lệnh build báo lỗi `Release file … is not valid yet` và lịch chiếu bị lệch.
-2. Docker Desktop đang chạy (cấp ≥ 6 GB RAM), Node.js ≥ 18.
+2. Docker Desktop đang chạy (cấp ≥ 6 GB RAM), Node.js ≥ 18. Kiểm nhanh: `node deploy/clusterctl.mjs doctor`.
 3. Dựng cụm:
    ```bash
    node deploy/cluster.mjs init --rehearsal
    node deploy/cluster.mjs up all
    node demo/00-preflight.mjs
    ```
-   Preflight phải ra **✅ CỤM SẴN SÀNG**. Lần đầu tải image và build mất 5–10 phút.
+   `up all` tự kiểm máy trước, dựng lần lượt Máy 1 → Node 3 → Máy 2, rồi chờ tới khi cụm khoẻ. Preflight phải ra **✅ CỤM SẴN SÀNG**. Lần đầu tải image và build mất 5–10 phút.
 
    Ở chế độ 1 laptop, các nút gọi nhau qua `host.docker.internal` (địa chỉ cố định của Docker Desktop), **không phụ thuộc Wi-Fi**: đổi mạng hay mất mạng ở phòng bảo vệ cũng không ảnh hưởng. Nếu `cluster.env` cũ còn ghi IP Wi-Fi, chạy lại `init --rehearsal` rồi `up all --no-build`.
 
@@ -38,6 +38,7 @@ Khi được hỏi "1 máy thì sao gọi là phân tán", trả lời: *các nh
 2. `node demo/00-preflight.mjs` → ✅. Nếu báo CSDL chính đang ở máy 2: `node deploy/cluster.mjs failback`, chờ ~30 giây rồi chạy lại preflight.
 3. Hộp thư `http://localhost:8025` → **Delete all** để xoá email thử.
 4. Tắt thông báo Windows, Zalo, Messenger. Cắm sạc.
+5. Mở thêm một cửa sổ terminal chạy `node deploy/clusterctl.mjs watch` đặt cạnh trình duyệt: ở phần 6 và 7 hội đồng thấy vai trò chuyển máy và thời gian gián đoạn đo thật, không cần mở trang quản trị.
 
 Slide: `slides/Phan2_Demo_HeThongDatVe.pptx`. Mỗi phần demo có một slide kèm ảnh chụp thật, dùng làm phương án dự phòng nếu demo trực tiếp gặp sự cố. Lời gợi ý nằm trong Notes.
 
@@ -217,6 +218,7 @@ Trước khi dùng `NOWAIT`, khoá bi quan với 100 khách cho **0** người g
 | Trang quản trị đòi mã | Mở `deploy/cluster.env`, chép giá trị `ADMIN_TOKEN` |
 | Email không tới | Trang quản trị: *dịch vụ email đang nghe* phải ≥ 1 và *Hộp thư: Hoạt động*. Start lại `notification-node*` / `mailpit` |
 | Build báo `Release file … is not valid yet` | Đồng hồ Windows sai → Sync now (mục 2), hoặc dùng `up all --no-build` nếu image đã có |
+| Không biết thành phần nào đang hỏng | `node deploy/clusterctl.mjs status`: mỗi cảnh báo kèm lệnh xử lý |
 | Mọi thứ rối | `down all --wipe` → `up all --no-build` → preflight (khoảng 2 phút) |
 
 ---

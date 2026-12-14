@@ -16,6 +16,8 @@ x-witness: &witness
   image: movie-booking/pg-repmgr:15
   restart: unless-stopped
   cap_add: [NET_ADMIN]   # chỉ dùng khi tập dượt: mô phỏng đứt mạng
+  cpu_shares: 2048         # phiếu bầu phải trả lời kịp ngay cả khi laptop đang chạy tải
+  stop_grace_period: 30s
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
     interval: 3s
@@ -58,6 +60,7 @@ services:
     container_name: rabbitmq-node3
     hostname: rabbit-node3
     restart: unless-stopped
+    cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
       RABBITMQ_ERLANG_COOKIE: movie_booking_cluster_cookie_2026
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]

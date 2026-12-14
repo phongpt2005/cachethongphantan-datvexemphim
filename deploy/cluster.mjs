@@ -2,9 +2,10 @@
 //   node deploy/cluster.mjs ip                                  liệt kê IP LAN của máy này
 //   node deploy/cluster.mjs init <IP_MAY1> <IP_MAY2> <IP_NODE3>  ghi deploy/cluster.env (chạy trên CẢ 3 máy, cùng giá trị)
 //   node deploy/cluster.mjs init --rehearsal                    tập dượt: cả 3 "máy" chạy trên laptop này
-//   node deploy/cluster.mjs up 1 | up 2 | up 3 | up all         dựng node (máy 1 → Node 3 → máy 2)
+//   node deploy/cluster.mjs up 1 | up 2 | up 3 | up all         dựng node (máy 1 → Node 3 → máy 2); kiểm tra máy trước (--skip-checks để bỏ)
 //   node deploy/cluster.mjs down 1|2|3|all [--wipe]              dừng node (--wipe: xoá sạch dữ liệu để làm lại từ đầu)
-//   node deploy/cluster.mjs status                              trạng thái cả cụm nhìn từ máy này
+//   node deploy/cluster.mjs status                              trạng thái cả cụm (= node deploy/clusterctl.mjs status)
+//   node deploy/cluster.mjs doctor                              kiểm tra máy: Docker, RAM, cổng, IP, đồng hồ (= clusterctl doctor)
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
 //   node deploy/cluster.mjs scale <N> [1|2|all]                 chạy N bản booking-service (1 laptop: mặc định cả 2 máy)
 //   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
@@ -53,6 +54,29 @@ function run(argv) {
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
+// Công cụ vận hành (xem trạng thái, kiểm tra máy) nằm riêng ở clusterctl.mjs
+const ctl = (...a) => spawnSync(process.execPath, [path.join(DIR, 'clusterctl.mjs'), ...a], { stdio: 'inherit' }).status;
+
+// Chờ container báo "healthy" (healthcheck trong compose) trước khi dựng nút tiếp theo:
+// 3 nút cùng khởi động trên 1 laptop tranh CPU, standby clone khi Primary chưa sẵn sàng sẽ phải thử lại nhiều lần.
+async function waitHealthy(containers, timeoutS = 240) {
+  const t0 = Date.now();
+  process.stdout.write(`Chờ ${containers.join(', ')} sẵn sàng `);
+  while (Date.now() - t0 < timeoutS * 1000) {
+    const r = spawnSync('docker', ['inspect', '-f', '{{.State.Health.Status}}', ...containers], { encoding: 'utf8' });
+    const states = (r.stdout || '').trim().split(/\r?\n/);
+    if (r.status === 0 && states.length === containers.length && states.every((s) => s === 'healthy')) {
+      console.log(`✔ (${Math.round((Date.now() - t0) / 1000)} s)`);
+      return true;
+    }
+    process.stdout.write('.');
+    await new Promise((res) => setTimeout(res, 3000));
+  }
+  console.log(' ✘ quá thời gian — xem: docker logs ' + containers[0]);
+  return false;
+}
+const GATE = { 1: ['pg-inv-node1', 'pg-book-node1'], 3: ['pg-inv-witness', 'pg-book-witness'] };
+
 function compose(env, node, ...rest) {
   const files = ['docker-compose.yml', rehearsal(env) ? 'rehearsal.yml' : 'lan.yml'].flatMap((f) => ['-f', path.join(DIR, `node${node}`, f)]);
   run(['compose', ...files, '--env-file', ENV_FILE, ...rest]);
@@ -90,10 +114,22 @@ if (cmd === 'ip') {
   console.log(`Đã ghi ${ENV_FILE}: máy 1=${ip1} máy 2=${ip2} Node 3=${ip3}${ip1 === ip2 && ip2 === ip3 ? '  (chế độ 1 laptop: các nút gọi nhau qua host.docker.internal, không phụ thuộc Wi-Fi)' : ''}`);
 } else if (cmd === 'up') {
   const env = readEnv();
+  // Kiểm tra trước (RAM cho Docker, cổng bị chiếm / bị Windows giữ, IP đổi): hỏng giữa chừng tệ hơn dừng ngay từ đầu
+  if (!args.includes('--skip-checks') && ctl('doctor', '--quick') === 2) {
+    console.error('\nDừng: sửa các lỗi ở trên rồi chạy lại (hoặc thêm --skip-checks nếu chắc chắn).');
+    process.exit(2);
+  }
   if (rehearsal(env) && spawnSync('docker', ['network', 'inspect', 'moviebook-lan'], { stdio: 'ignore' }).status !== 0) {
     run(['network', 'create', 'moviebook-lan']);
   }
-  for (const n of nodes(args[0])) compose(env, n, 'up', '-d', ...(args.includes('--no-build') ? [] : ['--build']));
+  const list = nodes(args[0]);
+  for (const n of list) {
+    compose(env, n, 'up', '-d', ...(args.includes('--no-build') ? [] : ['--build']));
+    if (list.length > 1 && GATE[n]) await waitHealthy(GATE[n]);
+  }
+  // Dựng cả cụm trên 1 máy: chờ tới khi mọi thành phần đúng vai trò rồi in trạng thái
+  if (list.length > 1) process.exit(ctl('status', '--wait=300'));
+  console.log('\nXem trạng thái cả cụm: node deploy/clusterctl.mjs status   (theo dõi liên tục: watch)');
 } else if (cmd === 'down') {
   const env = readEnv();
   for (const n of nodes(args[0]).reverse()) compose(env, n, 'down', ...(args.includes('--wipe') ? ['-v'] : []));
@@ -201,24 +237,8 @@ if (cmd === 'ip') {
   const list = which === 'all' ? ['1', '2'] : ['1', '2'].includes(which) ? [which] : (console.error('Chọn máy: 1, 2 hoặc all'), process.exit(1));
   for (const node of list) compose(env, node, 'up', '-d', '--no-build', '--no-recreate', '--scale', `booking-service=${n}`, 'booking-service');
   console.log(`Đã đặt ${n} bản booking-service trên máy ${list.join(', ')}. Kiểm tra: trang quản trị → Thí nghiệm → Tải đặt vé song song (cột "Bản booking-service").`);
-} else if (cmd === 'status') {
-  const env = readEnv();
-  const targets = [
-    ['Máy 1', `http://${local(env.NODE1_IP)}:8008/status`, `http://${local(env.NODE1_IP)}:3000/health`],
-    ['Máy 2', `http://${local(env.NODE2_IP)}:8018/status`, `http://${local(env.NODE2_IP)}:3100/health`],
-  ];
-  for (const [label, routerUrl, gwUrl] of targets) {
-    const [router, gw] = await Promise.all([getJson(routerUrl), getJson(gwUrl)]);
-    console.log(`\n${label}: gateway ${gw.error ? 'KHÔNG TRUY CẬP ĐƯỢC (' + gw.error + ')' : 'OK ' + gw.hostname}`);
-    if (router.error) { console.log(`  pg-router: KHÔNG TRUY CẬP ĐƯỢC (${router.error})`); continue; }
-    for (const r of router.routes) {
-      const q = r.quorum ? ` quorum ${r.quorum.visible}/${r.quorum.total}${r.quorum.ok ? '' : ' MẤT -> chặn ghi'}` : '';
-      console.log(`  ${r.name.padEnd(10)} primary=${r.primary || '(KHÔNG CÓ)'}${q}  ` +
-        [...r.backends.map((b) => `${b.addr}:${b.state}${b.timeline ? '/tl' + b.timeline : ''}${b.state === 'standby' && b.streaming === 0 ? '(KHÔNG NHẬN WAL!)' : ''}`), ...(r.witnesses || []).map((w) => `${w.addr}:${w.state}`)].join('  '));
-    }
-  }
-  const lb = await getJson(`http://${local(env.NODE3_IP)}:8090/lb-health`);
-  console.log(`\nFrontend LB (Node 3) http://${local(env.NODE3_IP)}:8090 : ${lb.error ? 'KHÔNG TRUY CẬP ĐƯỢC (' + lb.error + ')' : 'OK'}`);
+} else if (cmd === 'status' || cmd === 'doctor') {
+  process.exit(ctl(cmd, ...args));
 } else {
   console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).join('\n'));
 }
