@@ -4,6 +4,7 @@ import { InventoryController } from './inventory.controller';
 import { InventoryService } from './inventory.service';
 import { Showtime } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
+import { Baseline1765700000000 } from './migrations/1765700000000-Baseline';
 
 @Module({
   imports: [
@@ -17,7 +18,11 @@ import { Seat } from './entities/seat.entity';
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_NAME || 'inventory_db',
       entities: [Showtime, Seat],
-      synchronize: true,
+      // Schema do migration quản lý (src/migrations), không tự sửa bảng lúc khởi động
+      synchronize: false,
+      migrations: [Baseline1765700000000],
+      migrationsRun: true,
+      migrationsTransactionMode: 'each',
     }),
     // Connection Replica (Dành cho đọc phân tán)
     TypeOrmModule.forRoot({

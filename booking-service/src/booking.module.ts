@@ -10,6 +10,10 @@ import { OutboxEvent } from './entities/outbox-event.entity';
 import { Hold } from './entities/hold.entity';
 import { ReconcileRun } from './entities/reconcile-run.entity';
 import { ReconcileService } from './reconcile.service';
+import { Baseline1765700000000 } from './migrations/1765700000000-Baseline';
+import { EmailDeliveries1765700000001 } from './migrations/1765700000001-EmailDeliveries';
+import { WaitingRoom1765700000002 } from './migrations/1765700000002-WaitingRoom';
+import { QueueService } from './queue.service';
 
 // Resolve proto path
 let protoPath = process.env.INVENTORY_PROTO_PATH;
@@ -33,7 +37,11 @@ if (!protoPath) {
       password: process.env.DB_PASSWORD || 'postgres',
       database: process.env.DB_NAME || 'booking_db',
       entities: [Booking, OutboxEvent, Hold, ReconcileRun],
-      synchronize: true, // Auto-create tables for demo
+      // Schema do migration quản lý (src/migrations), không tự sửa bảng lúc khởi động
+      synchronize: false,
+      migrations: [Baseline1765700000000, EmailDeliveries1765700000001, WaitingRoom1765700000002],
+      migrationsRun: true,
+      migrationsTransactionMode: 'each',
     }),
     TypeOrmModule.forFeature([Booking, OutboxEvent, Hold, ReconcileRun]),
     ClientsModule.register([
@@ -63,6 +71,6 @@ if (!protoPath) {
     ]),
   ],
   controllers: [BookingController],
-  providers: [BookingService, ReconcileService],
+  providers: [BookingService, ReconcileService, QueueService],
 })
 export class BookingModule {}

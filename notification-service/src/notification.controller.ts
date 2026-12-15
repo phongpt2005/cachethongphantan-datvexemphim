@@ -2,15 +2,16 @@ import { Controller, Logger, OnModuleDestroy } from '@nestjs/common';
 import { EventPattern, Payload, Ctx, RmqContext } from '@nestjs/microservices';
 import * as nodemailer from 'nodemailer';
 import * as QRCode from 'qrcode';
-import Redis from 'ioredis';
+import { Pool } from 'pg';
 import * as amqp from 'amqp-connection-manager';
 import type { ConfirmChannel } from 'amqplib';
 
 // Outbox gửi "ít nhất một lần" -> có thể nhận trùng một sự kiện.
-// Chống gửi email 2 lần: đánh dấu đơn trong Redis (dùng chung 2 máy) + bộ nhớ tại chỗ (khi Redis không trả lời)
+// Chống gửi email 2 lần: quyền gửi ghi trong bảng email_deliveries của booking_db (dùng chung 2 máy, nhân bản đồng
+// bộ, có failover như chính vé) + bộ nhớ tại chỗ. Trước đây dùng khoá trên Redis Master: Redis Master chết là mỗi
+// máy lùi về bộ nhớ riêng -> có thể gửi trùng, và Redis không có failover.
 const SEEN_LIMIT = 10_000;
 const CLAIM_TTL_S = 60; // máy đang gửi chết giữa chừng -> sau 60 s máy khác được gửi lại
-const SENT_TTL_S = 7 * 24 * 3600;
 /*
  * Thử lại có giãn cách + hàng đợi thư hỏng (DLQ), không chặn hàng đợi chính:
  *   lỗi tạm thời (máy chủ thư chết, 4xx SMTP) -> chuyển thông điệp sang hàng chờ có TTL theo bậc
@@ -61,18 +62,20 @@ export class NotificationController implements OnModuleDestroy {
     },
   });
   private readonly seen = new Set<string>();
-  private readonly redis: Redis | null = process.env.REDIS_HOST
-    ? new Redis({
-        host: process.env.REDIS_HOST,
-        port: Number(process.env.REDIS_PORT || 6379),
-        password: process.env.REDIS_PASSWORD || undefined,
-        connectTimeout: 2000,
-        commandTimeout: 1000,
-        maxRetriesPerRequest: 1,
-        enableOfflineQueue: false, // Redis chết -> lỗi ngay, không treo việc gửi email
-        retryStrategy: (n) => Math.min(n * 500, 5000),
+  // Tài khoản notify_app: chỉ có quyền trên bảng email_deliveries (do migration của booking-service tạo và cấp quyền)
+  private readonly db: Pool | null = process.env.DELIVERY_DB_HOST
+    ? new Pool({
+        host: process.env.DELIVERY_DB_HOST,
+        port: Number(process.env.DELIVERY_DB_PORT || 5432),
+        user: process.env.DELIVERY_DB_USER || 'notify_app',
+        password: process.env.DELIVERY_DB_PASSWORD || '',
+        database: process.env.DELIVERY_DB_NAME || 'booking_db',
+        max: 3,
+        connectionTimeoutMillis: 2000,
+        query_timeout: 3000, // CSDL đang failover -> lỗi nhanh, không treo việc gửi email
       })
     : null;
+  private dbDown = false;
   private readonly mailer = nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'mailpit',
     port: Number(process.env.SMTP_PORT || 1025),
@@ -84,10 +87,14 @@ export class NotificationController implements OnModuleDestroy {
   private readonly from = process.env.MAIL_FROM || 'PTIT Cinema <ve@ptit-cinema.local>';
 
   constructor() {
-    // Redis mất kết nối: ioredis tự nối lại; chỉ ghi log một lần mỗi lần đổi trạng thái
-    let down = false;
-    this.redis?.on('error', (e) => { if (!down) this.logger.warn(`Redis chống trùng không trả lời (${e.message}) — tạm dùng bộ nhớ tại chỗ`); down = true; });
-    this.redis?.on('ready', () => { if (down) this.logger.log('Redis chống trùng đã nối lại'); down = false; });
+    this.db?.on('error', () => {}); // kết nối rảnh bị cắt khi failover: pool tự mở kết nối mới ở lần sau
+  }
+
+  // Chỉ ghi log khi trạng thái đổi
+  private dbState(ok: boolean, err?: any) {
+    if (!ok && !this.dbDown) this.logger.warn(`CSDL chống trùng email không trả lời (${err?.message}) — tạm dùng bộ nhớ tại chỗ`);
+    if (ok && this.dbDown) this.logger.log('CSDL chống trùng email đã trả lời lại');
+    this.dbDown = !ok;
   }
 
   @EventPattern('booking.confirmed')
@@ -171,41 +178,55 @@ export class NotificationController implements OnModuleDestroy {
   async onModuleDestroy() {
     await this.retryChannel.close().catch(() => {});
     await this.amqpConn.close().catch(() => {});
+    await this.db?.end().catch(() => {});
   }
 
   /**
-   * Nhận quyền gửi email cho một đơn (SET NX trong Redis Master, dùng chung cho cả 2 máy):
-   *  - 'mine' : chưa ai gửi -> máy này gửi
+   * Nhận quyền gửi email cho một đơn (một câu lệnh nguyên tử trên CSDL chính, dùng chung cho cả 2 máy):
+   *  - 'mine' : chưa ai gửi, hoặc máy đang gửi đã im quá 60 s (chết giữa chừng), hoặc chính máy này nhận lại -> gửi
    *  - 'sent' : đã gửi rồi (sự kiện trùng do outbox gửi "ít nhất một lần") -> bỏ qua
    *  - 'busy' : máy kia đang gửi dở -> đợi
-   * Redis không trả lời -> dùng bộ nhớ của máy này như trước (vẫn bán vé, chỉ hiếm khi có thể trùng email).
+   * CSDL không trả lời -> dùng bộ nhớ của máy này (vẫn gửi được email, chỉ hiếm khi có thể trùng).
    */
   private async claim(key?: string): Promise<'mine' | 'sent' | 'busy'> {
     if (!key) return 'mine';
     if (this.seen.has(key)) return 'sent';
-    if (!this.redis) return 'mine';
+    if (!this.db) return 'mine';
     try {
-      const ok = await this.redis.set(`mail:${key}`, `sending:${NODE_ID}`, 'EX', CLAIM_TTL_S, 'NX');
-      if (ok === 'OK') return 'mine';
-      const cur = await this.redis.get(`mail:${key}`);
-      if (cur?.startsWith('sent')) return 'sent';
-      if (cur === `sending:${NODE_ID}`) return 'mine'; // chính máy này nhận lại sau khi thử lại
-      return cur ? 'busy' : 'mine';
-    } catch {
+      const won = await this.db.query(
+        `INSERT INTO email_deliveries (delivery_key, status, node, claimed_at) VALUES ($1, 'sending', $2, now())
+         ON CONFLICT (delivery_key) DO UPDATE SET node = EXCLUDED.node, claimed_at = now()
+           WHERE email_deliveries.status = 'sending'
+             AND (email_deliveries.node = EXCLUDED.node OR email_deliveries.claimed_at < now() - make_interval(secs => $3))
+         RETURNING status`,
+        [key, NODE_ID, CLAIM_TTL_S],
+      );
+      this.dbState(true);
+      if (won.rowCount) return 'mine';
+      const cur = await this.db.query('SELECT status FROM email_deliveries WHERE delivery_key = $1', [key]);
+      return cur.rows[0]?.status === 'sent' ? 'sent' : cur.rows.length ? 'busy' : 'mine';
+    } catch (e) {
+      this.dbState(false, e);
       return 'mine';
     }
   }
 
   private async unclaim(key?: string) {
-    if (!key || !this.redis) return;
-    try { await this.redis.del(`mail:${key}`); } catch {}
+    if (!key || !this.db) return;
+    await this.db.query(`DELETE FROM email_deliveries WHERE delivery_key = $1 AND status = 'sending' AND node = $2`, [key, NODE_ID]).catch(() => {});
   }
 
   private remember(key?: string) {
     if (!key) return;
     this.seen.add(key);
     if (this.seen.size > SEEN_LIMIT) this.seen.delete(this.seen.values().next().value);
-    this.redis?.set(`mail:${key}`, `sent:${NODE_ID}`, 'EX', SENT_TTL_S).catch(() => {});
+    this.db
+      ?.query(
+        `INSERT INTO email_deliveries (delivery_key, status, node, sent_at) VALUES ($1, 'sent', $2, now())
+         ON CONFLICT (delivery_key) DO UPDATE SET status = 'sent', node = EXCLUDED.node, sent_at = now()`,
+        [key, NODE_ID],
+      )
+      .catch((e) => this.dbState(false, e));
   }
 
   private async send(d: any, tickets: Ticket[]) {

@@ -14,6 +14,26 @@ service BookingService {
   rpc LookupTickets (LookupTicketsRequest) returns (TicketsResponse);
   // Trang quản trị: vé bán gần nhất + thống kê
   rpc ListRecent (ListRecentRequest) returns (RecentResponse);
+  // Phòng chờ ảo lúc mở bán: số thứ tự + mốc "đã cho vào tới số N" lưu trong booking_db (dùng chung 2 gateway,
+  // bền qua failover). op: status | join | admit | set | list
+  rpc QueueControl (QueueControlRequest) returns (QueueState);
+}
+
+message QueueControlRequest {
+  string op = 1;
+  string showtimeId = 2;
+  int32 n = 3;          // admit: cho vào thêm tối đa n người
+  bool active = 4;      // set: bật / tắt phòng chờ cho suất
+}
+
+message QueueState {
+  string showtimeId = 1;
+  bool active = 2;
+  int32 epoch = 3;          // tăng mỗi lần bật lại: vé xếp hàng của lần mở bán trước không dùng lại được
+  int32 seq = 4;            // join: số thứ tự vừa cấp
+  int32 nextSeq = 5;        // số người đã vào hàng
+  int32 admittedUpto = 6;   // mọi số thứ tự <= mốc này đã được vào chọn ghế
+  repeated string activeShowtimes = 7;
 }
 
 message ListRecentRequest {

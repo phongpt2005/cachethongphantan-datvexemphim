@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Query, UseGuards, ServiceUnavailableException } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards, ServiceUnavailableException } from '@nestjs/common';
 import { AdminGuard } from './common/admin.guard';
 import { GatewayService } from './gateway.service';
 
@@ -38,6 +38,17 @@ export class AdminController {
   }
 
   private readonly bookingHttp = `http://${process.env.BOOKING_HTTP_HOST || 'booking-service'}:${process.env.BOOKING_HTTP_PORT || '3001'}`;
+
+  // Phòng chờ ảo: bật cho suất sắp mở bán (người đã giữ ghế vẫn thanh toán bình thường), tắt khi hết đông
+  @Get('queue')
+  queues() {
+    return this.gatewayService.queueList();
+  }
+
+  @Post('queue/:showtimeId')
+  queueSet(@Param('showtimeId') showtimeId: string, @Body() body: { active?: boolean }) {
+    return this.gatewayService.queueSet(showtimeId, body?.active !== false);
+  }
 
   @Get('audit')
   async audit() {

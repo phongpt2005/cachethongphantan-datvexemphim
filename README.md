@@ -82,7 +82,7 @@ graph TD
 | **2** | **Openness** *(Tính mở)* | `shared/protos/*.proto` | Chuẩn IDL Protobuf v3 cho phép bất kỳ ngôn ngữ nào (Go, Java, Rust) kết nối mà không đổi kiến trúc. |
 | **3** | **Concurrency Control** *(Chống trùng vé)* | `inventory-service` (Pessimistic `FOR UPDATE NOWAIT` & Optimistic `version`) | Nhiều người cùng đặt một ghế thì chỉ một người được. Đo trên trang quản trị với 10–200 khách cùng lúc qua 2 máy: luôn đúng 1 người thắng, kể cả khi quá tải (xem `DEMO-GUIDE.md` mục 4). |
 | **4** | **Scalability** *(Khả năng mở rộng)* | `docker compose up --scale booking-service=3` & Nginx | Mở rộng ngang các instance xử lý đơn hàng, Nginx round-robin gRPC tự động phát hiện container mới. |
-| **5** | **Fault Tolerance & Partial Failure** | `RabbitMQ` durable queue & `notification-service` | Tắt notification-service giữa chừng, luồng đặt vé vẫn hoàn tất; khi bật lại, worker tự xử lý bù. Sự kiện trùng (at-least-once) bị loại nhờ đánh dấu `SET NX` trên Redis dùng chung 2 máy. |
+| **5** | **Fault Tolerance & Partial Failure** | `RabbitMQ` durable queue & `notification-service` | Tắt notification-service giữa chừng, luồng đặt vé vẫn hoàn tất; khi bật lại, worker tự xử lý bù. Sự kiện trùng (at-least-once) bị loại nhờ bảng `email_deliveries` trong `booking_db` (nhận việc nguyên tử bằng `INSERT … ON CONFLICT`, nhân bản đồng bộ 2 máy) — Redis chết không làm gửi trùng email. |
 | **6** | **Asynchronous Decoupling** | Message Pattern `booking.confirmed` qua AMQP | Tách rời thời gian xử lý: Đặt vé phản hồi tức thì, gửi email hoá đơn được đẩy về hậu trường. |
 | **7** | **No Global Clock** | Microsecond Timestamp logging ở từng container | Minh chứng độ trễ mạng và sai lệch thời gian vật lý giữa các process/container độc lập. |
 
@@ -154,6 +154,17 @@ node deploy/clusterctl.mjs audit        # đối soát vé ↔ ghế: bất bi�
 node deploy/clusterctl.mjs dlq          # email vé không gửi được (hàng đợi thư hỏng) và lý do; --replay để gửi lại sau khi sửa nguyên nhân
 ```
 
+**Vận hành bổ sung** (chạy trên máy tương ứng; khi tập dượt 1 máy thì chạy ở đâu cũng được):
+
+```bash
+node deploy/cluster.mjs queue on <mã suất>      # bật phòng chờ ảo cho suất sắp mở bán; queue off <mã suất> để tắt; queue để xem hàng
+node deploy/cluster.mjs obs on                  # Prometheus (:9090) + Grafana (:3300, xem không cần đăng nhập) trên máy 2; obs off để tắt
+node deploy/cluster.mjs backup                  # sao lưu đầy đủ 2 CSDL từ máy đang giữ CSDL chính (--type=diff|incr; backup info để liệt kê)
+node deploy/cluster.mjs restore-drill booking   # khôi phục thử vào container tạm, đo thời gian, so số vé với cụm thật (--to="2026-12-15 10:30:00+07")
+```
+
+Kho sao lưu là volume `moviebook-backup`. Tập dượt 1 máy thì 2 "máy" dùng chung volume này; **3 máy thật phải gắn nó vào ổ mạng chung** (NFS/SMB), nếu không mỗi máy chỉ giữ WAL của khoảng thời gian nó làm CSDL chính. `down all --wipe` xoá luôn kho sao lưu vì CSDL mới không còn khớp bản sao lưu cũ.
+
 Thêm `--json` để script khác đọc. Mã thoát: 0 khoẻ · 1 suy giảm · 2 nguy hiểm · 3 thiếu `cluster.env`. Trên Windows gõ gọn được: `deploy\clusterctl status`.
 
 **Cơ chế chịu lỗi mới** (chi tiết và lý do trong tài liệu đánh giá kiến trúc, mục "Rà soát lần 2"):
@@ -174,9 +185,17 @@ Thêm `--json` để script khác đọc. Mã thoát: 0 khoẻ · 1 suy giảm �
 | Bản sao tự sao chép lại | entrypoint Postgres | Standby thiếu WAL quá xa tự clone lại; `hot_standby_feedback`, trễ phát lại tối đa 5 s |
 | 3 broker cho mỗi dịch vụ | compose | `RABBITMQ_URL` liệt kê đủ 3 nút (AMQP 5672/5682/5692) |
 | Redis có mật khẩu, cổng dữ liệu chỉ trên 127.0.0.1 khi chạy 1 máy | `cluster.env` | `REDIS_PASSWORD`, `BIND_IP`, `RABBITMQ_ERLANG_COOKIE` (ngẫu nhiên, không còn trong git) do `init` ghi |
+| Redis ra khỏi đường đúng/sai | inventory, notification, gateway | Redis giờ **chỉ là cache** sơ đồ ghế (mất Redis Master → đọc thẳng CSDL, có thế hệ + mốc WAL). Chống trùng email chuyển vào `booking_db`; sự kiện ghế đổi cho SSE chuyển sang RabbitMQ (phát **sau** khi xoá cache) |
+| Migration thay `synchronize` | booking, inventory | Lược đồ do migration TypeORM có số thứ tự quản lý (`src/migrations`, bảng `migrations`), chạy lúc khởi động dưới khoá tư vấn → 2 bản sao khởi động cùng lúc không đua nhau sửa bảng |
+| Người dùng CSDL riêng từng dịch vụ | entrypoint Postgres (`APP_ROLES`) | `inventory_app`, `booking_app` (chủ CSDL của mình), `notify_app` (chỉ bảng `email_deliveries`); không dịch vụ nào dùng `postgres`. Mật khẩu ngẫu nhiên do `init` ghi vào `cluster.env` |
+| Phòng chờ ảo nối với giới hạn tự thích nghi | gateway + `booking_db` | Bật cho suất hot: khách vào hàng theo thứ tự đến; mỗi giây mỗi gateway cho vào đúng **số chỗ trống của ngăn giữ ghế** (giới hạn AIMD − đang chạy). Số thứ tự và mốc "đã cho vào" là 2 bộ đếm trong CSDL (bền qua failover); vé xếp hàng ký HMAC nên kiểm không cần tra CSDL và không giả được. Vào hàng **gom lô** 50 ms (một lệnh `UPDATE next_seq + k` cho cả lô) và có cầu dao riêng: đo 200 khách vào hàng cùng lúc → 200/200 vào được, 0 lỗi ở cửa hàng chờ (trước khi gom lô: 263 × 503, 16 × 504 vì 200 giao dịch tranh khoá cùng một dòng). Bật ở gateway này có hiệu lực ngay, gateway kia biết sau tối đa ~2 s |
+| Quan sát: Prometheus + Grafana | `deploy/obs`, `/metrics` | `cluster.mjs obs on` dựng trên máy 2: thu 2 gateway + 2 pg-router mỗi 2 s; bảng điều khiển dựng sẵn (đích ghi mỗi router, quorum, khoảng không ghi được, req/s theo mã, p50/p95/p99, giới hạn bulkhead, cắt tải, phòng chờ, breaker) |
+| Sao lưu + khôi phục về thời điểm | pgBackRest trong image CSDL | Nút chính lưu WAL liên tục (bất đồng bộ, trần hàng đợi 512 MiB để kho hỏng không làm đầy ổ CSDL); `cluster.mjs backup` sao lưu đầy đủ, `restore-drill` khôi phục thử vào container tạm và so số liệu với cụm thật |
 | Đường dữ liệu đi thẳng khi chạy 1 máy | `rehearsal.yml`, pg-router `ROUTE_DIAL` | Kết nối ghi đi mạng Docker chung thay vì vòng `host.docker.internal` (p95 truy vấn 27 ms → 2 ms, đặt 1 vé 300–760 ms → 50–80 ms); dò sức khoẻ/bỏ phiếu vẫn đi đường cũ ; `isolate` chặn cả đường đi thẳng này (theo IP container) |
 | Commit đồng bộ có bảo vệ | entrypoint Postgres (`sync_guard`) | Bản sao sống thì `synchronous_standby_names = ANY 1 (…)`: vé chỉ báo thành công khi đã có ở 2 máy. Bản sao mất ≥ `SYNC_DEGRADE_S` (6 s) **và** máy chính vẫn thấy trọng tài thì hạ về bất đồng bộ để bán tiếp; không thấy trọng tài (có thể chính mình bị cô lập) thì giữ đồng bộ. Tắt/bật lúc chạy: `cluster.mjs sync off/on`; mặc định theo `SYNC_COMMIT` (on) |
-| Ngăn thanh toán riêng | gateway | Thanh toán/huỷ giữ chỗ có bulkhead riêng: bão giữ ghế không chặn người đã giữ được ghế trả tiền |
+| Ngăn thanh toán riêng | gateway | Thanh toán/huỷ giữ chỗ có bulkhead **và cầu dao** riêng: bão giữ ghế (kể cả khi vài yêu cầu giữ ghế quá hạn làm mạch giữ ghế mở) không chặn người đã giữ được ghế trả tiền |
+| Lỗi CSDL đang tắt → 503, không phải 500 | inventory, booking (`asUnavailable`) | "database system is shutting down / starting up" (57P0x) giờ thành UNAVAILABLE → 503 → Frontend LB chuyển máy. Trước đây đường đọc sơ đồ ghế trả 500 lúc failback (đo được trên Prometheus) và LB không chuyển máy với 500 |
+| Healthcheck RabbitMQ nhẹ | compose 3 máy | Kiểm cổng phân tán Erlang 25672 thay cho `rabbitmq-diagnostics ping` (lệnh đó dựng cả một máy ảo Erlang mỗi 5 s: 100–240% CPU mỗi broker, lấy CPU của Postgres → vài yêu cầu quá hạn lúc mở bán). Sau khi đổi: broker nhàn rỗi 0,5–5% CPU, 10 cơn bão liên tiếp 0 × 504, chậm nhất 0,8–1,1 s |
 | Báo cần hoàn tiền | job đối soát | Đơn đã trả tiền mà hết hạn trước khi ra vé được đánh EXPIRED và ghi vào danh sách cần hoàn tiền (`clusterctl audit`) |
 
 Lệnh hỗ trợ: `node demo/00-preflight.mjs` (kiểm tra cụm) · `node deploy/cluster.mjs failback` (đưa CSDL chính về Máy 1) · `node deploy/cluster.mjs isolate` (cắt mạng Máy 1, Enter để nối lại; `heal` nếu lỡ tắt).
@@ -185,7 +204,8 @@ Lệnh hỗ trợ: `node demo/00-preflight.mjs` (kiểm tra cụm) · `node depl
 
 ```bash
 cd api-gateway && npm test                      # 24 bài đơn vị: breaker, bulkhead tự thích nghi, ngân sách thử lại, Retry-After
-node deploy/test/verify.mjs                     # cụm đang chạy: health, đặt vé đầu-cuối, đọc thấy lần ghi của mình, commit đồng bộ, quá tải, ngăn thanh toán, outbox, email
+node deploy/test/verify.mjs                     # cụm đang chạy (13 bài): health, đặt vé đầu-cuối, đọc thấy lần ghi của mình, commit đồng bộ, quá tải, ngăn thanh toán, outbox, email,
+                                                #   người dùng CSDL + migration, chống trùng email, SSE qua RabbitMQ, phòng chờ ảo, /metrics
 node deploy/test/chaos.mjs isolate --seed=7     # khách đặt vé liên tục + cắt mạng máy 1, rồi đếm vé đã báo 201 mà bị mất và ghế bị bán 2 lần
 node deploy/test/chaos.mjs kill:pg-book-node1   # như trên nhưng giết hẳn CSDL chính (mất điện); stop:<container> = tắt êm
 ```
@@ -203,16 +223,20 @@ Demo bổ trợ lý thuyết Chương 3 (luồng, container): `demo/extra-chuong
 | `GET` | `/health` | Kiểm tra trạng thái gateway (kèm `nodeId`) | 200 OK |
 | `GET` | `/movies/:showtimeId` | Xem thông tin suất chiếu và danh sách 20 ghế | 200 OK |
 | `POST` | `/booking` | Đặt vé thẳng, không qua thanh toán — dùng cho kịch bản demo (Body: `{ showtimeId, seatId \| seatIds[≤6], userName, requestId? }`). Nhiều ghế = một giao dịch (được hết hoặc không ghế nào); gửi lại cùng `requestId` (hoặc header `Idempotency-Key`) nhận lại đúng vé cũ | 201 Created / 409 Conflict |
-| `POST` | `/holds` | **Website:** giữ chỗ 1..6 ghế trong 5 phút để thanh toán (Body: `{ showtimeId, seatIds, userName, email, requestId? }`). Trả `holdId`, giá từng ghế, `holdRemainingSeconds` | 201 Created / 409 Conflict |
+| `POST` | `/holds` | **Website:** giữ chỗ 1..6 ghế trong 5 phút để thanh toán (Body: `{ showtimeId, seatIds, userName, email, requestId? }`). Trả `holdId`, giá từng ghế, `holdRemainingSeconds`. Suất đang bật phòng chờ thì cần header `X-Queue-Ticket` đã tới lượt | 201 Created / 409 Conflict / 428 phải xếp hàng |
 | `POST` | `/holds/:holdId/confirm` | Thanh toán **mô phỏng** (`{ paymentMethod: ewallet \| card \| bank }`) rồi chốt vé. Gọi lại an toàn, không tạo vé hai lần | 201 Created / 410 Gone (hết hạn giữ chỗ) |
 | `DELETE` | `/holds/:holdId` | Huỷ giữ chỗ, trả ghế ngay (ghế cũng tự trả khi hết hạn) | 200 OK / 410 Gone (đã thanh toán) |
 | `GET` | `/showtimes` | Lịch chiếu các suất chưa bắt đầu (kèm `startsAt`, giá, số ghế trống) | 200 OK |
-| `GET` | `/showtimes/:id/events` | Server-Sent Events: báo `seats` mỗi khi sơ đồ ghế của suất đổi (Redis pub/sub) | 200 (stream) / 503 khi không có Redis |
+| `GET` | `/showtimes/:id/events` | Server-Sent Events: báo `seats` mỗi khi sơ đồ ghế của suất đổi (exchange fanout `seats.changed` trên RabbitMQ 3 nút) | 200 (stream) / 503 khi không nối được RabbitMQ |
+| `POST` | `/queue/:showtimeId/join` | Phòng chờ ảo: vào hàng, nhận vé xếp hàng ký HMAC (`suất.epoch.số.hạn.chữ-ký`) | 200 OK |
+| `GET` | `/queue/:showtimeId/status` | Vị trí trong hàng (header `X-Queue-Ticket`): còn bao nhiêu người phía trước, đã tới lượt chưa | 200 OK |
+| `GET` | `/metrics` | Số liệu Prometheus của gateway: yêu cầu theo route/mã, histogram độ trễ, bulkhead, breaker, phòng chờ | 200 OK |
 | `POST` | `/tickets/lookup` | "Vé của tôi" trên mọi thiết bị: `{ email, code }` (một mã vé của email đó) → mọi vé của email | 200 OK / 404 |
 | `GET` | `/booking/:id` | Tra cứu chi tiết vé theo ID | 200 OK / 404 Not Found |
 | `POST` | `/dev/reset` | Đưa trạng thái ghế A20 về trống để demo lại | 200 OK |
 | `GET` | `/health/deep` | Trạng thái circuit breaker của gateway | 200 OK |
 | `GET` | `/admin/status` | Trang quản trị: vai trò CSDL, quyền ghi, RabbitMQ, hàng đợi, hộp thư của cả 3 máy | 200 OK |
+| `GET` · `POST` | `/admin/queue` · `/admin/queue/:showtimeId` (`{ active }`) | Xem các hàng chờ đang mở · bật/tắt phòng chờ cho một suất (bật lại = lần mở bán mới, vé xếp hàng cũ hết giá trị) | 200 / 201 |
 | `GET` | `/admin/bookings` | Trang quản trị: vé bán gần nhất, doanh thu hôm nay, số vé mỗi máy xử lý | 200 OK |
 | `POST` | `/admin/lab/race?n=50&strategy=pessimistic\|optimistic\|both` | Thí nghiệm: N khách cùng giữ 1 ghế, chia đều qua 2 gateway. Trả số người thắng, số bị từ chối, độ trễ p50/p95/max, trạng thái circuit breaker. Ghế được trả lại sau khi đo | 200 OK |
 | `POST` | `/admin/lab/eventloop?mode=block\|offload&ms=2000` | Thí nghiệm Chương 3: tính nặng trên event loop hoặc worker thread của một máy, đo độ trễ trả lời của cả 2 máy | 200 OK |

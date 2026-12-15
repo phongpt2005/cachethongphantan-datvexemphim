@@ -5,9 +5,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { GatewayModule } from './gateway.module';
 import { RetryAfterFilter } from './common/retry-after.filter';
+import { metricsMiddleware } from './common/metrics';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(GatewayModule);
+  // Đếm + đo thời gian mọi yêu cầu cho Prometheus (GET /metrics)
+  app.use(metricsMiddleware);
 
   // Website đặt vé (/) và trang quản trị (/admin) phục vụ từ thư mục public
   app.useStaticAssets(path.join(__dirname, '..', 'public'), { extensions: ['html'] });

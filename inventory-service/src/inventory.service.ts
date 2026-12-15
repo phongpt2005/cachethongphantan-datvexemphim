@@ -4,6 +4,8 @@ import { Repository, DataSource, In } from 'typeorm';
 import { RpcException } from '@nestjs/microservices';
 import { status } from '@grpc/grpc-js';
 import Redis from 'ioredis';
+import * as amqp from 'amqp-connection-manager';
+import type { Channel } from 'amqplib';
 import * as os from 'os';
 import { Showtime, seatPrice } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
@@ -29,7 +31,6 @@ redis.call('INCR', KEYS[1]); redis.call('EXPIRE', KEYS[1], 86400)
 local cur = tonumber(redis.call('GET', KEYS[2]) or '0') or 0
 if tonumber(ARGV[1]) > cur then redis.call('SET', KEYS[2], ARGV[1], 'EX', 86400) end
 redis.call('DEL', KEYS[3])
-redis.call('PUBLISH', 'seats-changed', ARGV[2])
 return 1`;
 const SET_IF_GEN_LUA = `
 local g = redis.call('GET', KEYS[1]) or ''
@@ -613,9 +614,30 @@ export class InventoryService implements OnModuleInit {
     } catch (e) {}
   }
 
-  // Xoá cache sơ đồ ghế + báo "ghế đã đổi" qua Redis pub/sub (API Gateway đẩy tiếp tới trình duyệt bằng SSE).
-  // PUBLISH trên Redis Master được nhân bản sang Replica, nên gateway ở máy nào nghe Redis tại chỗ cũng nhận được.
+  // "Ghế đã đổi" -> exchange fanout trên cụm RabbitMQ 3 nút; gateway cả 2 máy đẩy tiếp tới trình duyệt bằng SSE.
+  // Không cần xác nhận: sự kiện chỉ là gợi ý "hãy tải lại", trình duyệt vẫn hỏi định kỳ khi mất kết nối.
+  // Mất liên lạc với RabbitMQ thì bỏ qua (không xếp hàng trong RAM chờ gửi).
+  private readonly amqpConn = process.env.RABBITMQ_URL ? amqp.connect(process.env.RABBITMQ_URL.split(','), { heartbeatIntervalInSeconds: 5, reconnectTimeInSeconds: 2 }) : null;
+  private readonly seatEvents = this.amqpConn?.createChannel({
+    json: false,
+    setup: (ch: Channel) => ch.assertExchange('seats.changed', 'fanout', { durable: true }),
+  });
+  private notifySeatsChanged(showtimeId: string) {
+    if (!this.amqpConn?.isConnected() || !this.seatEvents) return;
+    this.seatEvents.publish('seats.changed', '', Buffer.from(showtimeId), { persistent: false }).catch(() => {});
+  }
+
+  // Xoá cache sơ đồ ghế (Redis chỉ còn là cache: Redis Master chết thì inventory bỏ qua cache, đọc thẳng CSDL)
+  // rồi báo "ghế đã đổi" qua RabbitMQ.
   private async invalidateSeats(showtimeId: string) {
+    try {
+      await this.invalidateCache(showtimeId);
+    } finally {
+      this.notifySeatsChanged(showtimeId); // SAU khi xoá cache: trình duyệt tải lại không gặp bản cũ
+    }
+  }
+
+  private async invalidateCache(showtimeId: string) {
     if (!this.redisWrite) return;
     let pos = '0';
     try {

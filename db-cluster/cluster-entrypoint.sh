@@ -39,6 +39,32 @@ PG_OPTS=(-c shared_preload_libraries=repmgr -c wal_level=replica -c wal_log_hint
 # wal_receiver_status_interval=1s: bản sao báo vị trí đã nhận mỗi giây -> sync_guard biết bản sao còn sống hay không
 #   trong ~5 s (mặc định 10 s; còn trạng thái "streaming" thì treo tới wal_sender_timeout 60 s khi bị cắt mạng).
 
+# Sao lưu (pgBackRest): nút dữ liệu có BACKUP_STANZA thì lưu WAL liên tục vào kho /backup (volume moviebook-backup).
+# Chỉ CSDL chính thực sự lưu (archive_mode=on bỏ qua trên bản sao); sau failover nút mới lên tự lưu tiếp vào cùng stanza
+# vì hai nút có cùng system identifier (bản sao được clone từ nút chính). archive_timeout=60s: ít giao dịch thì vẫn chốt
+# WAL mỗi phút -> khôi phục từ sao lưu mất tối đa ~1 phút dữ liệu (RPO của sao lưu; nhân bản đồng bộ thì RPO = 0).
+if [ -n "${BACKUP_STANZA:-}" ] && [ -d /backup ]; then
+  mkdir -p /etc/pgbackrest /var/spool/pgbackrest /var/log/pgbackrest
+  chown postgres:postgres /backup /var/spool/pgbackrest /var/log/pgbackrest 2>/dev/null || true
+  cat > /etc/pgbackrest/pgbackrest.conf <<CONF
+[global]
+repo1-path=/backup
+repo1-retention-full=2
+start-fast=y
+compress-type=lz4
+archive-async=y
+spool-path=/var/spool/pgbackrest
+archive-push-queue-max=512MiB
+log-level-console=info
+log-level-file=warn
+[${BACKUP_STANZA}]
+pg1-path=${PGDATA}
+pg1-port=5432
+pg1-socket-path=/var/run/postgresql
+CONF
+  PG_OPTS+=(-c archive_mode=on -c archive_timeout=60s -c "archive_command=/usr/local/bin/pgbackrest-archive.sh ${BACKUP_STANZA} %p")
+fi
+
 log() { echo "[cluster:${NODE_NAME}] $*" >&2; }
 as_pg() { gosu postgres "$@"; }
 peer_conninfo() { echo "host=${1%%:*} port=${1##*:} user=repmgr dbname=repmgr password=${REPMGR_PASSWORD} connect_timeout=2"; }
@@ -234,10 +260,49 @@ standby_gap_watch() {
 # ------------------------------------------------------------------------------------------------------------
 SYNC_DEGRADE_S=${SYNC_DEGRADE_S:-6}
 witness_ok() { [ -z "${WITNESS:-}" ] && return 0; psql "$(peer_conninfo "$WITNESS")" -tAc 'select 1' >/dev/null 2>&1; }
+# Tài khoản CSDL riêng cho từng dịch vụ (thay cho siêu người dùng postgres/postgres). APP_ROLES = "chủ:mật_khẩu khác:mật_khẩu";
+# vai trò đầu làm chủ CSDL ${POSTGRES_DB} và mọi bảng; vai trò sau chỉ được CONNECT, quyền trên bảng do migration cấp.
+# Chạy trên Primary (vai trò nhân bản sang Standby theo WAL), idempotent: cụm cũ (bảng do postgres sở hữu) cũng chuyển được.
+ensure_app_roles() {
+  [ -n "${APP_ROLES:-}" ] || return 0
+  local owner="" spec name pw sql=""
+  for spec in $APP_ROLES; do
+    name=${spec%%:*}; pw=${spec#*:}
+    [ -z "$owner" ] && owner=$name
+    sql+="DO \$\$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$name') THEN CREATE ROLE $name LOGIN PASSWORD '$pw';
+      ELSE ALTER ROLE $name LOGIN PASSWORD '$pw'; END IF; END \$\$;
+    GRANT CONNECT ON DATABASE ${POSTGRES_DB} TO $name;
+    GRANT pg_monitor TO $name;
+    "
+  done
+  sql+="REVOKE CONNECT ON DATABASE ${POSTGRES_DB} FROM PUBLIC;
+    ALTER DATABASE ${POSTGRES_DB} OWNER TO $owner;"
+  psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -qc "$sql" >/dev/null 2>&1 || return 1
+  psql -h 127.0.0.1 -U postgres -d "${POSTGRES_DB}" -v ON_ERROR_STOP=1 -q >/dev/null 2>&1 <<SQL || return 1
+ALTER SCHEMA public OWNER TO $owner;
+DO \$\$ DECLARE r record; BEGIN
+  FOR r IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) <> '$owner' LOOP
+    EXECUTE format('ALTER TABLE public.%I OWNER TO $owner', r.relname);
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'notify_app') AND to_regclass('public.email_deliveries') IS NOT NULL THEN
+    GRANT USAGE ON SCHEMA public TO notify_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON public.email_deliveries TO notify_app;
+  END IF;
+END \$\$;
+GRANT USAGE ON SCHEMA public TO PUBLIC;
+SQL
+  [ -f /tmp/app_roles_logged ] || { log "tài khoản dịch vụ sẵn sàng: $(for spec in $APP_ROLES; do printf '%s ' "${spec%%:*}"; done)(chủ CSDL ${POSTGRES_DB}: $owner)"; touch /tmp/app_roles_logged; }
+}
+
 sync_guard() {
-  local lost=0 mode alive cur want names
+  local lost=0 mode alive cur want names roles_done=0
   while sleep 1; do
     [ "$(psql -h 127.0.0.1 -U postgres -tAc 'select pg_is_in_recovery()' 2>/dev/null)" = "f" ] || { lost=0; continue; }
+    # Lần đầu làm Primary (khởi động hoặc vừa được bầu) -> bảo đảm tài khoản dịch vụ; lặp lại mỗi 30 s để cấp quyền
+    # trên bảng do migration tạo sau (email_deliveries) cho notify_app.
+    if [ "$roles_done" -le 0 ]; then ensure_app_roles && roles_done=30; else roles_done=$((roles_done - 1)); fi
     mode=$(cat /tmp/sync_mode 2>/dev/null || echo "${SYNC_COMMIT:-on}")
     cur=$(psql -h 127.0.0.1 -U postgres -tAc 'show synchronous_standby_names' 2>/dev/null) || continue
     if [ "$mode" != "on" ]; then

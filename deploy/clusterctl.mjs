@@ -377,7 +377,7 @@ function buildModel(raw) {
   else if (gwUp.length === 1) alert('warn', `Gateway ${M[gwUp[0] === 'node1' ? 'node2' : 'node1'].label} chết → Frontend LB dồn hết khách sang ${M[gwUp[0]].label}`, 'khách không thấy lỗi nếu LB còn sống; năng lực phục vụ giảm một nửa');
   if (!raw.lb.ok) alert('crit', 'Frontend LB (Node 3 :8090) chết → khách mất địa chỉ vào chính (điểm chết đơn)', `tạm thời vào thẳng http://${M.node1.host}:3000 hoặc :3100; nâng cấp: LB trên cả 3 máy`);
   if (!raw.mail.ok) alert('warn', 'Mailpit (Node 3) chết → email vé chưa gửi được', 'thư không mất: notification chuyển thư sang hàng chờ thử lại (5 s → 30 s → 5 phút, khoảng 33 phút) rồi tự gửi khi Mailpit sống lại; quá hạn thì vào DLQ: clusterctl dlq');
-  if (!raw.redis_node1.ok) alert('warn', 'Redis Master (Máy 1) chết → sơ đồ ghế realtime và chống trùng email ngưng; chưa có Sentinel để bầu Master mới', 'cache tự đọc thẳng CSDL nên vẫn bán vé đúng');
+  if (!raw.redis_node1.ok) alert('warn', 'Redis Master (Máy 1) chết → mất cache sơ đồ ghế, trang chậm hơn một chút', 'không ảnh hưởng tính đúng: inventory tự đọc thẳng CSDL; realtime đi qua RabbitMQ, chống trùng email nằm trong booking_db');
   if (rnodes) {
     const running = rnodes.filter((x) => x.running);
     const parts = rnodes.flatMap((x) => x.partitions || []);
@@ -933,4 +933,9 @@ if (!ENV && CMD !== 'doctor') {
   console.error('Chưa có deploy/cluster.env → chạy: node deploy/cluster.mjs init --rehearsal   (hoặc init <IP1> <IP2> <IP3>)');
   process.exit(3);
 }
+// Giữ vòng sự kiện sống suốt lệnh: hạn chót của fetch (AbortSignal.timeout) là bộ đếm KHÔNG giữ tiến trình. Một kết nối
+// đứng chờ ở cổng mà Docker Desktop đã nhận nhưng phía sau chưa có dịch vụ (máy đang dựng / đã chết) thì Node thấy không
+// còn việc gì, thoát mã 13 và không in gì — đúng lúc cần xem trạng thái nhất (gặp thật khi máy 2, 3 chưa lên).
+const keepAlive = setInterval(() => {}, 1000);
 await COMMANDS[CMD]();
+clearInterval(keepAlive);

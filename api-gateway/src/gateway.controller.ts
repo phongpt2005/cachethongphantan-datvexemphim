@@ -1,4 +1,6 @@
-import { Controller, Get, Post, Delete, Body, Param, Headers, HttpStatus, HttpCode, UseGuards, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Headers, HttpStatus, HttpCode, HttpException, Res, UseGuards, ServiceUnavailableException } from '@nestjs/common';
+import type { Response } from 'express';
+import { renderHttpMetrics, gauge, counter } from './common/metrics';
 import * as os from 'os';
 import { GatewayService } from './gateway.service';
 import { CreateBookingDto, REQUEST_ID_RE } from './dtos/create-booking.dto';
@@ -25,6 +27,27 @@ export class GatewayController {
   }
 
   // Liveness: tiến trình còn chạy và vòng lặp sự kiện còn trả lời (Docker/LB không cần biết gì thêm)
+  // Prometheus: số liệu của gateway này (yêu cầu HTTP, bulkhead, breaker, phòng chờ). Chỉ số tổng hợp, không có dữ liệu khách.
+  @Get('metrics')
+  metrics(@Res() res: Response) {
+    const node = process.env.NODE_ID || 'node1';
+    const L = `node="${node}"`;
+    const s = this.gatewayService.getCircuitStatus();
+    const stateNum = (st: string) => (st === 'CLOSED' ? 0 : st === 'HALF_OPEN' ? 1 : 2);
+    const bh = [s.bulkhead, s.payBulkhead];
+    const body = [
+      renderHttpMetrics(L),
+      gauge('gateway_bulkhead_limit', 'Giới hạn đồng thời hiện tại (tự thích nghi)', bh.map((b) => [`${L},bulkhead="${b.name}"`, b.limit])),
+      gauge('gateway_bulkhead_inflight', 'Số yêu cầu đang chạy trong ngăn', bh.map((b) => [`${L},bulkhead="${b.name}"`, b.inFlight])),
+      counter('gateway_bulkhead_rejected_total', 'Số yêu cầu bị cắt tải (503 + Retry-After)', bh.map((b) => [`${L},bulkhead="${b.name}"`, b.rejected])),
+      gauge('gateway_circuit_state', '0 = CLOSED, 1 = HALF_OPEN, 2 = OPEN', Object.values(s.circuits).map((c: any) => [`${L},circuit="${c.name}"`, stateNum(c.state)])),
+      counter('gateway_queue_admitted_total', 'Số người được phòng chờ cho vào chọn ghế (qua gateway này)', [[L, s.queue.admitted]]),
+      gauge('gateway_queue_admit_per_second', 'Tốc độ cho vào hiện tại (theo chỗ trống của ngăn giữ ghế)', [[L, s.queue.lastAdmitPerS]]),
+    ].join('\n') + '\n';
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(body);
+  }
+
   @Get('health/live')
   getLive() {
     return { status: 'ok', nodeId: this.nodeId };
@@ -67,8 +90,10 @@ export class GatewayController {
     @Body() body: CreateBookingDto,
     @Headers('idempotency-key') idempotencyKey?: string,
     @Headers('x-request-id') lbRequestId?: string,
+    @Headers('x-queue-ticket') queueTicket?: string,
   ) {
     const seatIds = body.seatIds?.length ? body.seatIds : [body.seatId];
+    await this.gate(body.showtimeId, queueTicket);
     // Khoá idempotency: client tự sinh (body/header) > X-Request-Id do Frontend LB gắn (giữ nguyên khi LB thử lại máy khác)
     const requestId = [body.requestId, idempotencyKey, lbRequestId].find((k) => typeof k === 'string' && REQUEST_ID_RE.test(k));
     return this.gatewayService.bookTicket(body.showtimeId, seatIds, body.userName, requestId, body.email);
@@ -77,9 +102,30 @@ export class GatewayController {
   // ---- Luồng có thanh toán (trang web): giữ chỗ -> thanh toán -> vé ----
   @Post('holds')
   @HttpCode(HttpStatus.CREATED)
-  async createHold(@Body() body: CreateHoldDto, @Headers('idempotency-key') idempotencyKey?: string, @Headers('x-request-id') lbRequestId?: string) {
+  async createHold(@Body() body: CreateHoldDto, @Headers('idempotency-key') idempotencyKey?: string, @Headers('x-request-id') lbRequestId?: string, @Headers('x-queue-ticket') queueTicket?: string) {
+    await this.gate(body.showtimeId, queueTicket);
     const requestId = [body.requestId, idempotencyKey, lbRequestId].find((k) => typeof k === 'string' && REQUEST_ID_RE.test(k));
     return this.gatewayService.createHold(body.showtimeId, body.seatIds, body.userName, body.email, requestId);
+  }
+
+  // ---- Phòng chờ ảo lúc mở bán: vào hàng, hỏi vị trí; giữ ghế cần vé xếp hàng đã tới lượt ----
+  private async gate(showtimeId: string, ticket?: string) {
+    const g = await this.gatewayService.queueGate(showtimeId, ticket);
+    if (g.ok === false) {
+      // 428 Precondition Required: không phải lỗi hệ thống -> LB không chuyển máy, trang web chuyển sang màn hình xếp hàng
+      throw new HttpException({ statusCode: 428, error: 'QueueRequired', message: g.reason, ahead: g.ahead ?? null }, 428);
+    }
+  }
+
+  @Post('queue/:showtimeId/join')
+  @HttpCode(HttpStatus.OK)
+  async queueJoin(@Param('showtimeId') showtimeId: string) {
+    return this.gatewayService.queueJoin(showtimeId);
+  }
+
+  @Get('queue/:showtimeId/status')
+  async queueStatus(@Param('showtimeId') showtimeId: string, @Headers('x-queue-ticket') ticket?: string) {
+    return { ...(await this.gatewayService.queuePosition(showtimeId, ticket)), nodeId: process.env.NODE_ID || 'node1' };
   }
 
   @Post('holds/:holdId/confirm')

@@ -38,7 +38,7 @@ export class InventoryController {
 
   @GrpcMethod('InventoryService', 'GetShowtime')
   async getShowtime(data: { showtimeId: string }) {
-    return this.inventoryService.getShowtime(data.showtimeId);
+    return this.inventoryService.getShowtime(data.showtimeId).catch((e) => { throw asUnavailable(e); });
   }
 
   @GrpcMethod('InventoryService', 'ListShowtimes')
@@ -48,7 +48,7 @@ export class InventoryController {
 
   @GrpcMethod('InventoryService', 'ListSeats')
   async listSeats(data: { showtimeId: string }) {
-    return this.inventoryService.listSeats(data.showtimeId);
+    return this.inventoryService.listSeats(data.showtimeId).catch((e) => { throw asUnavailable(e); });
   }
 
   @GrpcMethod('InventoryService', 'ReserveSeat')

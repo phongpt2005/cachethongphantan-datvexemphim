@@ -307,7 +307,7 @@ async function api(path, opts = {}) {
   const t0 = performance.now();
   let res;
   try {
-    res = await fetch(path, { cache: 'no-store', ...opts, headers: { 'Content-Type': 'application/json' } });
+    res = await fetch(path, { cache: 'no-store', ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
   } catch {
     setAlert('err', 'Không kết nối được tới hệ thống. Kiểm tra kết nối mạng — trang sẽ tự thử lại.');
     $('srvDot').className = 'dot bad';
@@ -322,7 +322,9 @@ async function api(path, opts = {}) {
     $('srvHost').textContent = ` · ${ms} ms`;
   }
   const retryAfter = Number(res.headers.get('Retry-After')) || 0;
-  if (data?.error === 'Overloaded' || res.status === 429) {
+  if (res.status === 428) {
+    setAlert(null); // phải xếp hàng: không phải sự cố
+  } else if (data?.error === 'Overloaded' || res.status === 429) {
     // Đông khách: hệ thống vẫn chạy tốt, chỉ đang giãn nhịp nhận đơn -> không báo "chuyển máy dự phòng"
     setAlert('warn', 'Đang rất đông khách — hệ thống tự xếp lượt và thử lại cho bạn, vui lòng đợi vài giây.');
   } else if (res.status >= 500 || data?.success === false) {
@@ -483,6 +485,48 @@ async function showtimePage(id) {
   $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="skeleton" aria-busy="true"></div>`;
   connectLive(cur);
   await loadSeats(true);
+  waitTurn(id).catch(() => {}); // suất đang mở bán theo hàng chờ -> vào hàng ngay khi mở trang
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phòng chờ ảo: lúc mở bán phim hot, khách vào hàng theo thứ tự đến (vé xếp hàng ký bởi máy chủ, lưu trong tab này)
+// thay vì cùng bấm "giữ ghế" rồi bị từ chối ngẫu nhiên. Máy chủ cho vào theo đúng sức chịu tải đang đo được.
+const queueKey = (id) => `ptit-queue-${id}`;
+const queueTicket = (id) => { try { return sessionStorage.getItem(queueKey(id)) || ''; } catch { return ''; } };
+let waiting = null;
+
+async function waitTurn(id) {
+  if (waiting?.id === id) return waiting.promise;
+  const me = { id };
+  me.promise = (async () => {
+    let shown = false;
+    for (let i = 0; cur?.id === id; i++) {
+      const r = await api(`/queue/${encodeURIComponent(id)}/status`, { headers: { 'X-Queue-Ticket': queueTicket(id) } });
+      const q = r.data || {};
+      if (r.status !== 200 || !q.active || q.admitted) break; // không có hàng / đã tới lượt / không hỏi được -> để luồng giữ ghế tự quyết
+      if (q.needJoin) {
+        const j = await api(`/queue/${encodeURIComponent(id)}/join`, { method: 'POST' });
+        if (j.data?.ticket) try { sessionStorage.setItem(queueKey(id), j.data.ticket); } catch {}
+        if (!j.data?.active) break;
+        if (j.data.admitted) break;
+        q.ahead = j.data.ahead; q.etaSeconds = j.data.etaSeconds; q.seq = j.data.seq;
+      }
+      const body = `
+        <h2 id="modalTitle">Đang xếp hàng mua vé</h2>
+        <p class="muted" style="margin-top:-6px">Suất này đang mở bán và rất đông khách. Bạn đã có chỗ trong hàng — giữ trang này mở, đến lượt sẽ tự vào chọn ghế.</p>
+        <div class="countdown" role="status" aria-live="polite">Trước bạn còn <b>${Number(q.ahead || 0).toLocaleString('vi-VN')}</b> người</div>
+        <p class="muted">Số thứ tự của bạn: <b>${esc(q.seq ?? '')}</b>${q.etaSeconds ? ` · ước tính khoảng ${Math.max(1, Math.round(q.etaSeconds / 60 * 10) / 10)} phút` : ''}</p>
+        <div class="hint">Hệ thống cho người vào theo đúng thứ tự, nhanh hay chậm tuỳ sức chịu tải đang đo được. Tải lại trang vẫn giữ nguyên chỗ trong hàng.</div>`;
+      if (!shown || $('modal').classList.contains('show')) { openModal(body); shown = true; }
+      await sleepMs(2000 + Math.random() * 500);
+    }
+    if (shown && $('modal').classList.contains('show') && !checkout) {
+      closeModal();
+      toast('Đến lượt bạn — mời chọn ghế');
+    }
+  })().finally(() => { if (waiting === me) waiting = null; });
+  waiting = me;
+  return me.promise;
 }
 
 // Cập nhật trực tiếp bằng Server-Sent Events: server báo "ghế đã đổi" thì mới tải lại sơ đồ.
@@ -688,10 +732,12 @@ async function book() {
   const requestId = cur.pendingRequest?.key === key ? cur.pendingRequest.id : newRequestId();
   cur.pendingRequest = { key, id: requestId };
   const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, email, requestId });
-  let r = await api('/holds', { method: 'POST', body });
-  for (let i = 0; i < 3 && shouldRetry(r); i++) {
-    await sleepMs(retryDelay(r, i));
-    r = await api('/holds', { method: 'POST', body });
+  const hold = () => api('/holds', { method: 'POST', body, headers: { 'X-Queue-Ticket': queueTicket(cur.id) } });
+  let r = await hold();
+  for (let i = 0; i < 3 && (shouldRetry(r) || r.status === 428); i++) {
+    if (r.status === 428) await waitTurn(cur.id); // chưa xếp hàng / chưa tới lượt: vào hàng rồi giữ ghế ngay khi tới lượt
+    else await sleepMs(retryDelay(r, i));
+    r = await hold();
   }
   cur.busy = false;
   if (r.status === 201 && r.data?.holdId && r.data.status === 'HELD') {
@@ -708,6 +754,8 @@ async function book() {
     showMsg('err', 'Hệ thống đang bận nên chưa giữ được ghế. Lựa chọn của bạn vẫn còn trên trang — bấm lại sau vài giây (sẽ không bị giữ trùng).');
   } else if (r.status === 429) {
     showMsg('err', 'Bạn thao tác hơi nhanh, vui lòng thử lại sau vài giây.');
+  } else if (r.status === 428) {
+    showMsg('warn', 'Suất này đang mở bán theo hàng chờ và chưa tới lượt bạn. Giữ trang mở, đến lượt hãy bấm đặt lại.');
   } else if (r.status === 404) {
     cur.pendingRequest = null;
     showMsg('err', 'Suất chiếu này không còn tồn tại.');

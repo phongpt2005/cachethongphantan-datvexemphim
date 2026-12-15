@@ -11,9 +11,15 @@
 // pay      đang có bão giữ ghế, người đã giữ được ghế vẫn thanh toán được (ngăn thanh toán riêng)
 // outbox   mọi sự kiện đã gửi, không còn hạn thuê treo
 // mail     Mailpit nhận được email vé
+// roles    dịch vụ kết nối CSDL bằng người dùng riêng (không phải postgres), notify_app không đọc được bảng đơn, có lịch sử migration
+// dedupe   phát lại một sự kiện đã gửi -> không có email thứ hai (chống trùng nằm trong booking_db, không còn ở Redis)
+// sse      đặt ghế qua máy 1 -> trình duyệt đang mở suất đó ở máy 2 nhận sự kiện "seats" (qua RabbitMQ)
+// queue    phòng chờ ảo: không vé -> 428, vé giả -> 428, vào hàng -> được cho vào -> giữ ghế 201
+// metrics  /metrics của 2 gateway và 2 pg-router đúng định dạng Prometheus
 // Mã thoát 1 nếu có bài FAIL.
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 
 const G1 = 'http://127.0.0.1:3000', G2 = 'http://127.0.0.1:3100', LB = 'http://127.0.0.1:8090';
 const rid = () => crypto.randomUUID();
@@ -37,6 +43,9 @@ const st = async (i) => {
   ST ||= ((await http('GET', `${G1}/showtimes`)).data?.showtimes || []).sort((a, b) => b.availableSeats - a.availableSeats).map((x) => x.id);
   return ST[i % ST.length];
 };
+
+const ADMIN = (() => { try { return fs.readFileSync(new URL('../cluster.env', import.meta.url), 'utf8').match(/^ADMIN_TOKEN=(.*)$/m)?.[1].trim(); } catch { return ''; } })();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const tests = {
   async health() {
@@ -114,6 +123,9 @@ const tests = {
     const pays = await Promise.all(holds.map((h) => http('POST', `${G1}/holds/${h}/confirm`, { paymentMethod: 'card' }, {}, 30000)));
     const stormRes = await Promise.all(storm);
     const shed = stormRes.filter((r) => r.status === 503).length;
+    const byS = {}; for (const r of stormRes) { const k = r.status + (r.status >= 500 ? ':' + (r.data?.error || '') : ''); byS[k] = (byS[k] || 0) + 1; }
+    console.log('  bão:', JSON.stringify(byS));
+    pays.filter((p) => p.status !== 201).forEach((p) => console.log('  thanh toán lỗi:', p.status, JSON.stringify(p.data).slice(0, 200)));
     ok(holds.length && pays.every((p) => p.status === 201), `bão 400 lần giữ ghế (${shed} bị cắt tải): ${pays.filter((p) => p.status === 201).length}/${holds.length} người đã giữ ghế thanh toán được`, pays.map((p) => p.status).join(','));
   },
 
@@ -129,6 +141,106 @@ const tests = {
     ok(r.status === 200 && r.data?.total > 0, `Mailpit có ${r.data?.total} email`, (r.data?.messages || []).map((m) => m.Subject)[0] || '');
   },
 };
+
+Object.assign(tests, {
+  async roles() {
+    for (const [kind, db, users] of [['inv', 'inventory_db', ['inventory_app']], ['book', 'booking_db', ['booking_app', 'notify_app']]]) {
+      const p = primaryOf(kind, db);
+      const seen = psql(p, db, "select string_agg(distinct usename, ',' order by usename) from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid()");
+      ok(users.every((u) => seen.split(',').includes(u)) && !seen.split(',').includes('postgres'), `${db}: dịch vụ kết nối bằng ${seen}`);
+      const mig = psql(p, db, 'select count(*) from migrations');
+      ok(Number(mig) >= 1, `${db}: ${mig} migration đã chạy (bảng migrations)`);
+    }
+    const p = primaryOf('book', 'booking_db');
+    let denied = false;
+    try { execFileSync('docker', ['exec', p, 'psql', '-U', 'notify_app', '-d', 'booking_db', '-tAc', 'select count(*) from bookings'], { stdio: 'pipe' }); } catch (e) { denied = /permission denied/.test(String(e.stderr)); }
+    ok(denied, 'notify_app đọc bảng bookings -> permission denied');
+  },
+
+  async dedupe() {
+    const p = primaryOf('book', 'booking_db');
+    const before = (await http('GET', 'http://127.0.0.1:8025/api/v1/messages?limit=1')).data?.total;
+    const id = psql(p, 'booking_db', "select id from outbox_events where sent_at is not null order by created_at desc limit 1");
+    psql(p, 'booking_db', `update outbox_events set sent_at = null, locked_until = null where id = '${id}'`);
+    let resent = false;
+    for (let i = 0; i < 20 && !resent; i++) { await sleep(500); resent = psql(p, 'booking_db', `select sent_at is not null from outbox_events where id = '${id}'`) === 't'; }
+    await sleep(4000);
+    const after = (await http('GET', 'http://127.0.0.1:8025/api/v1/messages?limit=1')).data?.total;
+    ok(resent && after === before, `phát lại sự kiện ${id}: outbox gửi lại ${resent ? 'có' : 'KHÔNG'}, email ${before} -> ${after}`);
+  },
+
+  async sse() {
+    const sid = await st(5);
+    const ac = new AbortController();
+    let readyAt = 0;
+    const evt = new Promise((resolve) => {
+      fetch(`${G2}/showtimes/${sid}/events`, { signal: ac.signal }).then(async (res) => {
+        const dec = new TextDecoder();
+        let buf = '';
+        for await (const chunk of res.body) {
+          buf += dec.decode(chunk);
+          if (!readyAt && /event: ready/.test(buf)) {
+            readyAt = Date.now();
+            // Ngay sau bài pay, gateway có thể còn cắt tải: thử lại tới khi đặt được (chỉ đặt thành công mới phát sự kiện)
+            for (let i = 0; i < 10; i++) {
+              const seat = (await freeSeats(sid))[0];
+              const r = await http('POST', `${G1}/booking`, { showtimeId: sid, seatId: seat.id, userName: 'SSE', requestId: rid() });
+              if (r.status === 201) break;
+              await sleep(1000);
+            }
+          }
+          if (readyAt && /event: seats/.test(buf)) return resolve(Date.now() - readyAt);
+        }
+      }).catch(() => resolve(-1));
+    });
+    const ms = await Promise.race([evt, sleep(20000).then(() => -1)]);
+    ac.abort();
+    ok(readyAt && ms > 0, `SSE ở máy 2 sẵn sàng; đặt ghế qua máy 1 -> nhận "seats" sau ${ms} ms (gồm cả lời gọi đặt ghế)`);
+  },
+
+  async queue() {
+    const sid = await st(6);
+    const adm = { 'x-admin-token': ADMIN };
+    const on = await http('POST', `${G1}/admin/queue/${sid}`, { active: true }, adm);
+    ok(on.status === 201 && on.data?.active, `bật phòng chờ suất ${sid}`, `${on.status}`);
+    const seat = (await freeSeats(sid))[0];
+    const body = { showtimeId: sid, seatIds: [seat.id], userName: 'Hang cho', email: 'q@example.com', requestId: rid() };
+    await sleep(2500); // gateway kia biết suất vừa bật hàng sau tối đa ~2 s (danh sách suất đang bật làm mới mỗi 2 s)
+    const noTicket = await http('POST', `${G2}/holds`, body);
+    ok(noTicket.status === 428, 'giữ ghế không có vé xếp hàng -> 428', `${noTicket.status}`);
+    const forged = await http('POST', `${G2}/holds`, body, { 'X-Queue-Ticket': `${sid}.${on.data?.epoch}.1.9999999999.AAAAAAAAAAAAAAAAAAAAAA` });
+    ok(forged.status === 428, 'vé xếp hàng tự chế (sai chữ ký) -> 428', `${forged.status}`);
+    const j = await http('POST', `${G1}/queue/${sid}/join`);
+    ok(j.status === 200 && j.data?.ticket, `vào hàng qua máy 1: số ${j.data?.seq}, trước còn ${j.data?.ahead}`);
+    let st2 = null;
+    const t0 = Date.now();
+    for (let i = 0; i < 20; i++) {
+      st2 = await http('GET', `${G2}/queue/${sid}/status`, null, { 'X-Queue-Ticket': j.data?.ticket });
+      if (st2.data?.admitted) break;
+      await sleep(500);
+    }
+    ok(st2?.data?.admitted, `vé ký ở máy 1 được máy 2 công nhận, tới lượt sau ${Date.now() - t0} ms`);
+    const h = await http('POST', `${G2}/holds`, body, { 'X-Queue-Ticket': j.data?.ticket });
+    ok(h.status === 201, 'tới lượt -> giữ ghế 201', `${h.status}`);
+    if (h.data?.holdId) await http('DELETE', `${G2}/holds/${h.data.holdId}`);
+    const off = await http('POST', `${G1}/admin/queue/${sid}`, { active: false }, adm);
+    ok(off.status === 201 && !off.data?.active, 'tắt phòng chờ');
+  },
+
+  async metrics() {
+    for (const [n, url, must] of [
+      ['gateway máy 1', `${G1}/metrics`, ['http_requests_total{', 'gateway_bulkhead_limit{', 'http_request_duration_seconds_bucket{']],
+      ['gateway máy 2', `${G2}/metrics`, ['http_requests_total{', 'gateway_circuit_state{']],
+      ['pg-router máy 1', 'http://127.0.0.1:8008/metrics', ['pgrouter_has_primary{', 'pgrouter_quorum_ok{']],
+      ['pg-router máy 2', 'http://127.0.0.1:8018/metrics', ['pgrouter_has_primary{', 'pgrouter_primary_node{']],
+    ]) {
+      const r = await http('GET', url);
+      const text = String(r.data);
+      const bad = text.split('\n').filter((l) => l && !l.startsWith('#') && !/^[a-zA-Z_:][\w:]*(\{.*\})? -?[\d.e+-]+$/.test(l));
+      ok(r.status === 200 && must.every((m) => text.includes(m)) && !bad.length, `${n}: /metrics ${text.split('\n').length} dòng`, bad.slice(0, 2).join(' | '));
+    }
+  },
+});
 
 const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(tests);
 for (const name of names) {

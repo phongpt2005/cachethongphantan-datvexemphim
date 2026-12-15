@@ -11,6 +11,10 @@
 //   node deploy/cluster.mjs policy                              (trên MÁY 1) áp lại policy RabbitMQ: giới hạn giao lại + hàng đợi thư hỏng
 //   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
 //   node deploy/cluster.mjs sync on|off                         (1 laptop) bật/tắt commit đồng bộ lúc chạy (demo mất vé khi cắt mạng)
+//   node deploy/cluster.mjs queue [on|off <suất>]                  phòng chờ ảo lúc mở bán (không tham số: xem các hàng đang mở)
+//   node deploy/cluster.mjs obs on|off                              Prometheus + Grafana bản gọn trên máy 2 (cổng 9090 / 3300)
+//   node deploy/cluster.mjs backup [inventory|booking] [--type=full|diff|incr]   sao lưu pgBackRest (backup info: liệt kê)
+//   node deploy/cluster.mjs restore-drill [booking|inventory] [--to=<thời điểm>]  khôi phục thử vào container tạm và so số liệu
 import { spawnSync, execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -173,7 +177,11 @@ if (cmd === 'ip') {
   // nhiên. cluster.env cũ chưa có: KHÔNG tự thêm (đổi cookie trên cụm đang chạy làm 3 nút không ghép cụm được nữa).
   const oldCookie = fs.existsSync(ENV_FILE) ? /^RABBITMQ_ERLANG_COOKIE=(.+)$/m.exec(fs.readFileSync(ENV_FILE, 'utf8'))?.[1]?.trim() : '';
   const cookie = oldCookie || (fs.existsSync(ENV_FILE) ? '' : crypto.randomBytes(24).toString('hex'));
-  fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\nADMIN_TOKEN=${adminToken}\nREDIS_PASSWORD=${redisPassword}\nBIND_IP=${bindIp}\n${cookie ? `RABBITMQ_ERLANG_COOKIE=${cookie}\n` : ''}`);
+  // Mật khẩu tài khoản CSDL riêng của từng dịch vụ: giữ giá trị cũ, chưa có thì sinh ngẫu nhiên (an toàn cả với cụm đang
+  // chạy: entrypoint CSDL đặt lại mật khẩu vai trò theo APP_ROLES mỗi 30 s khi là Primary).
+  const oldOf = (k) => (fs.existsSync(ENV_FILE) ? new RegExp(`^${k}=(.+)$`, 'm').exec(fs.readFileSync(ENV_FILE, 'utf8'))?.[1]?.trim() : '') || crypto.randomBytes(12).toString('hex');
+  const dbPw = Object.fromEntries(['INVENTORY_DB_PASSWORD', 'BOOKING_DB_PASSWORD', 'NOTIFY_DB_PASSWORD'].map((k) => [k, oldOf(k)]));
+  fs.writeFileSync(ENV_FILE, `# IP LAN của 3 máy — phải GIỐNG NHAU trên cả ba máy\nNODE1_IP=${ip1}\nNODE2_IP=${ip2}\nNODE3_IP=${ip3}\nLOCK_STRATEGY=pessimistic\nADMIN_TOKEN=${adminToken}\nREDIS_PASSWORD=${redisPassword}\nBIND_IP=${bindIp}\n${cookie ? `RABBITMQ_ERLANG_COOKIE=${cookie}\n` : ''}${Object.entries(dbPw).map(([k, v]) => `${k}=${v}\n`).join('')}`);
   console.log(`Đã ghi ${ENV_FILE}: máy 1=${ip1} máy 2=${ip2} Node 3=${ip3}${ip1 === ip2 && ip2 === ip3 ? '  (chế độ 1 laptop: các nút gọi nhau qua host.docker.internal, không phụ thuộc Wi-Fi)' : ''}`);
 } else if (cmd === 'up') {
   const env = readEnv();
@@ -182,6 +190,8 @@ if (cmd === 'ip') {
     console.error('\nDừng: sửa các lỗi ở trên rồi chạy lại (hoặc thêm --skip-checks nếu chắc chắn).');
     process.exit(2);
   }
+  // Kho sao lưu pgBackRest (volume ngoài, dùng chung giữa các project node1/node2 khi tập dượt trên 1 máy)
+  if (spawnSync('docker', ['volume', 'inspect', 'moviebook-backup'], { stdio: 'ignore' }).status !== 0) run(['volume', 'create', 'moviebook-backup']);
   if (rehearsal(env) && spawnSync('docker', ['network', 'inspect', 'moviebook-lan'], { stdio: 'ignore' }).status !== 0) {
     run(['network', 'create', 'moviebook-lan']);
   }
@@ -198,6 +208,19 @@ if (cmd === 'ip') {
 } else if (cmd === 'down') {
   const env = readEnv();
   for (const n of nodes(args[0]).reverse()) compose(env, n, 'down', ...(args.includes('--wipe') ? ['-v'] : []));
+  // Xoá sạch cả 2 máy dữ liệu = CSDL mới hoàn toàn (system identifier khác) -> bản sao lưu cũ không còn khớp, xoá theo
+  const wiped = nodes(args[0]);
+  if (args.includes('--wipe') && wiped.includes('1') && wiped.includes('2')) {
+    // Docker Desktop có thể chưa nhả volume ngay sau `down` -> thử lại vài lần, và nói rõ nếu không xoá được
+    let removed = spawnSync('docker', ['volume', 'inspect', 'moviebook-backup'], { stdio: 'ignore' }).status !== 0;
+    for (let i = 0; i < 10 && !removed; i++) {
+      removed = spawnSync('docker', ['volume', 'rm', 'moviebook-backup'], { stdio: 'ignore' }).status === 0;
+      if (!removed) await new Promise((r) => setTimeout(r, 2000));
+    }
+    console.log(removed
+      ? 'Đã xoá kho sao lưu moviebook-backup (thuộc về cụm CSDL vừa xoá).'
+      : '⚠ Chưa xoá được kho sao lưu moviebook-backup (còn container dùng?). Xoá tay: docker volume rm moviebook-backup — nếu không, `backup` sẽ báo stanza không khớp.');
+  }
 } else if (cmd === 'failback') {
   // Switchover có kiểm soát: chờ Standby máy 1 bắt kịp WAL -> thăng cấp (timeline mới cao hơn)
   // -> watchdog fencing trên máy 2 thấy Primary timeline cao hơn -> tự hạ cấp, pg_rewind, theo máy 1.
@@ -229,6 +252,102 @@ if (cmd === 'ip') {
   }
   console.log('Máy 2 chưa về Standby sau 2 phút — kiểm tra: node deploy/cluster.mjs status');
   process.exit(1);
+} else if (cmd === 'backup' || cmd === 'restore-drill') {
+  // backup [inventory|booking|all] [--type=full|diff|incr] : sao lưu từ CSDL chính hiện tại (chạy trên máy đang giữ nó)
+  // backup info                                            : liệt kê các bản sao lưu + khoảng WAL đã lưu
+  // restore-drill [booking|inventory] [--to="2026-12-15 10:30:00+07"] : khôi phục vào container tạm, đếm và so với cụm thật
+  const STANZAS = { inventory: ['pg-inv-node1', 'pg-inv-node2'], booking: ['pg-book-node1', 'pg-book-node2'] };
+  const DBS = { inventory: 'inventory_db', booking: 'booking_db' };
+  const sh = (argv) => spawnSync('docker', argv, { encoding: 'utf8' });
+  const primaryOf = (stanza) => STANZAS[stanza].find((c) => sh(['exec', c, 'psql', '-U', 'postgres', '-tAc', 'select pg_is_in_recovery()']).stdout?.trim() === 'f');
+  const pick = args.find((a) => STANZAS[a]);
+  const flag = (k) => args.find((a) => a.startsWith(`--${k}=`))?.split('=').slice(1).join('=');
+  const pgb = (ct, ...rest) => spawnSync('docker', ['exec', '-u', 'postgres', ct, 'pgbackrest', ...rest], { encoding: 'utf8' });
+
+  if (cmd === 'backup' && args[0] === 'info') {
+    const ct = Object.values(STANZAS).flat().find((c) => sh(['exec', c, 'true']).status === 0);
+    if (!ct) { console.error('Không có container CSDL nào chạy trên máy này.'); process.exit(1); }
+    const r = pgb(ct, 'info');
+    process.stdout.write(r.stdout || r.stderr);
+  } else if (cmd === 'backup') {
+    const type = flag('type') || 'full';
+    for (const stanza of pick ? [pick] : Object.keys(STANZAS)) {
+      const ct = primaryOf(stanza);
+      if (!ct) { console.error(`✗ ${stanza}: CSDL chính không chạy trên máy này -> chạy lệnh trên máy đang giữ nó (clusterctl status)`); process.exitCode = 1; continue; }
+      const t0 = Date.now();
+      const c = pgb(ct, `--stanza=${stanza}`, 'stanza-create');
+      if (c.status !== 0) { console.error(`✗ ${stanza}: stanza-create lỗi\n${c.stdout}${c.stderr}`); process.exitCode = 1; continue; }
+      const b = pgb(ct, `--stanza=${stanza}`, `--type=${type}`, 'backup');
+      if (b.status !== 0) { console.error(`✗ ${stanza}: sao lưu lỗi\n${b.stdout}${b.stderr}`); process.exitCode = 1; continue; }
+      const info = JSON.parse(pgb(ct, `--stanza=${stanza}`, 'info', '--output=json').stdout || '[]')[0];
+      const last = info?.backup?.at(-1);
+      console.log(`✓ ${stanza}: sao lưu ${type} từ ${ct} xong sau ${((Date.now() - t0) / 1000).toFixed(1)} s` +
+        (last ? ` · ${last.label} · ${(last.info.size / 1048576).toFixed(1)} MB -> ${(last.info.repository.delta / 1048576).toFixed(1)} MB trong kho · ${info.backup.length} bản` : ''));
+    }
+  } else {
+    const stanza = pick || 'booking';
+    const image = 'movie-booking/pg-repmgr:15';
+    const target = flag('to') || '';
+    const name = `moviebook-restore-drill-${stanza}`;
+    spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
+    console.log(`Diễn tập khôi phục ${stanza}${target ? ` về thời điểm ${target}` : ' (bản sao lưu mới nhất + toàn bộ WAL đã lưu)'} trong container tạm ${name}…`);
+    const t0 = Date.now();
+    const r = spawnSync('docker', ['run', '--rm', '--name', name, '-v', 'moviebook-backup:/backup:ro', '--entrypoint', '/usr/local/bin/restore-drill.sh', image, stanza, ...(target ? [target] : [])], { encoding: 'utf8' });
+    const line = (r.stdout || '').trim().split('\n').filter((l) => l.startsWith('{')).pop();
+    if (r.status !== 0 || !line) { console.error(`✗ Khôi phục lỗi:\n${r.stdout}${r.stderr}`); process.exit(1); }
+    const res = JSON.parse(line);
+    console.log(`✓ Khôi phục xong: chép dữ liệu ${res.restoreSeconds.toFixed(1)} s + phát lại WAL / khởi động ${res.startSeconds.toFixed(1)} s · tổng ${((Date.now() - t0) / 1000).toFixed(1)} s (gồm dựng container)`);
+    if (res.recoveredTo) console.log(`  giao dịch cuối cùng được khôi phục: ${res.recoveredTo}`);
+    console.log(`  bản khôi phục : ${JSON.stringify(res.counts)}`);
+    const live = primaryOf(stanza);
+    if (live) {
+      const sql = stanza === 'booking'
+        ? "select json_build_object('bookings_confirmed',(select count(*) from bookings where status='CONFIRMED'),'bookings',(select count(*) from bookings),'outbox',(select count(*) from outbox_events),'last_booking_at',(select max(created_at) from bookings))"
+        : "select json_build_object('seats_booked',(select count(*) from seats where status='booked'),'seats',(select count(*) from seats),'showtimes',(select count(*) from showtimes))";
+      const now = sh(['exec', live, 'psql', '-U', 'postgres', '-d', DBS[stanza], '-tAc', sql]).stdout.trim();
+      console.log(`  cụm đang chạy : ${now}`);
+      const a = JSON.parse(now), b = res.counts;
+      const key = stanza === 'booking' ? 'bookings_confirmed' : 'seats_booked';
+      if (!target) console.log(a[key] === b[key] ? `  => khớp ${key} = ${a[key]}: bản sao lưu + WAL đủ để dựng lại dữ liệu` : `  => lệch ${key}: ${b[key]} so với ${a[key]} (đơn phát sinh sau lần chốt WAL cuối — tối đa ~archive_timeout 60 s)`);
+    }
+  }
+} else if (cmd === 'obs') {
+  // Prometheus + Grafana (deploy/obs), chạy trên máy 2. Đích thu số liệu sinh từ NODE1_IP / NODE2_IP của cluster.env.
+  const env = readEnv();
+  const obsArgs = ['compose', '-f', path.join(DIR, 'obs', 'docker-compose.yml'), '--env-file', ENV_FILE];
+  if (args[0] === 'off') {
+    run([...obsArgs, 'down', ...(args.includes('--wipe') ? ['-v'] : [])]);
+  } else if (args[0] === 'on') {
+    const t = path.join(DIR, 'obs', 'targets');
+    fs.mkdirSync(t, { recursive: true });
+    const group = (node, port) => ({ targets: [`${env[`NODE${node}_IP`]}:${port}`], labels: { node: `node${node}` } });
+    fs.writeFileSync(path.join(t, 'gateway.json'), JSON.stringify([group(1, 3000), group(2, 3100)], null, 2));
+    fs.writeFileSync(path.join(t, 'pg-router.json'), JSON.stringify([group(1, 8008), group(2, 8018)], null, 2));
+    run([...obsArgs, 'up', '-d']);
+    const host = rehearsal(env) ? 'localhost' : env.NODE2_IP;
+    console.log(`\nGrafana   : http://${host}:3300  (xem không cần đăng nhập; sửa: admin / ADMIN_TOKEN trong cluster.env)`);
+    console.log(`Prometheus: http://${host}:9090/targets  (4 đích phải UP: 2 gateway + 2 pg-router)`);
+  } else {
+    console.error('Dùng: node deploy/cluster.mjs obs on | off [--wipe]');
+    process.exit(1);
+  }
+} else if (cmd === 'queue') {
+  // Phòng chờ ảo cho một suất: queue on <suất> | queue off <suất> | queue (xem các hàng đang mở)
+  const env = readEnv();
+  const [mode, sid] = args;
+  const gw = `http://${env.NODE1_IP === REHEARSAL_HOST ? '127.0.0.1' : env.NODE1_IP}:3000`;
+  const headers = { 'content-type': 'application/json', 'x-admin-token': env.ADMIN_TOKEN || '' };
+  const r = mode === 'on' || mode === 'off'
+    ? await fetch(`${gw}/admin/queue/${encodeURIComponent(sid || '')}`, { method: 'POST', headers, body: JSON.stringify({ active: mode === 'on' }) })
+    : await fetch(`${gw}/admin/queue`, { headers });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { console.error(`Lỗi ${r.status}: ${data.message || JSON.stringify(data)}`); process.exit(1); }
+  if (mode === 'on' || mode === 'off') console.log(`Phòng chờ suất ${sid}: ${data.active ? `BẬT (lần mở bán thứ ${data.epoch}) — khách mở suất này sẽ vào hàng` : 'TẮT'}`);
+  else {
+    if (!data.queues?.length) console.log('Không suất nào đang bật phòng chờ. Bật: node deploy/cluster.mjs queue on <mã suất>');
+    for (const q of data.queues || []) console.log(`  suất ${q.showtimeId}: ${q.joined} người đã vào hàng, đã cho vào tới số ${q.admittedUpto}, còn chờ ${q.waiting}`);
+    if (data.queues?.length) console.log(`  gateway máy 1 đang cho vào ${data.admitPerSecondHere} người/giây (theo chỗ trống của ngăn giữ ghế)`);
+  }
 } else if (cmd === 'sync') {
   // Bật/tắt commit đồng bộ khi đang chạy (demo "mất vé hay không": tắt -> isolate -> đếm vé mất; bật -> lặp lại).
   // Chỉ đổi /tmp/sync_mode trong container CSDL trên máy này; sync_guard áp trong 1 s. Khởi động lại container

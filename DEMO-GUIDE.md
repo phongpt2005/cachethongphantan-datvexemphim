@@ -64,7 +64,7 @@ Xếp A và B cạnh nhau; D để ở màn hình thứ hai, hoặc chuyển tab
 
 ---
 
-## 3. Kịch bản (~22 phút)
+## 3. Kịch bản (~22 phút, thêm ~6 phút nếu chạy phần 9–10)
 
 Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy → nói 1–2 câu**. Phần "Nói" chỉ là gợi ý ý chính, đừng đọc thuộc lòng.
 
@@ -180,6 +180,24 @@ Ba thẻ cuối trang quản trị D, mục **Thí nghiệm**. Mỗi nút chạy
 **Chỉ:** mọi dịch vụ đều có **PID 1** (PID namespace riêng), mỗi container một hostname và IP riêng, ~11 luồng nhân (1 luồng JS + thread pool của libuv + luồng của V8), giới hạn **1 CPU · 256 MiB** (cgroups), và **cùng một nhân** `…-WSL2`.
 **Nói:** container ảo hoá môi trường của hệ điều hành chứ không ảo hoá phần cứng. Mọi container dùng chung một nhân, nên khởi động nhanh và nhẹ hơn máy ảo.
 
+### Phần 9 — Mở bán phim hot: phòng chờ ảo (3 phút, bổ sung)
+**Chuẩn bị:** `node deploy/cluster.mjs obs on` từ trước giờ demo, mở Grafana `http://localhost:3300` (bảng *MovieBook* mở sẵn).
+**Làm:** `node deploy/cluster.mjs queue on <mã suất>` (mã suất lấy ở thanh địa chỉ khi mở suất trên website). Mở suất đó ở 2 tab ẩn danh.
+**Chỉ:** website hiện *Đang xếp hàng mua vé — trước bạn còn N người*, vài giây sau tự đóng và mời chọn ghế. Chạy `node deploy/cluster.mjs queue`: số người vào hàng, mốc đã cho vào, tốc độ cho vào mỗi giây.
+**Làm tiếp:** `node deploy/test/verify.mjs queue`: không vé → 428, vé tự chế → 428, vé ký ở máy 1 được máy 2 công nhận, tới lượt thì giữ ghế 201.
+**Nói:** thay vì để 10 000 người cùng bấm rồi phần lớn nhận 503 ngẫu nhiên, khách vào hàng theo thứ tự đến. Mỗi giây gateway cho vào đúng **số chỗ trống của ngăn giữ ghế** mà bộ giới hạn tự thích nghi đang đo được: hệ thống chậm thì cho vào chậm, nhanh thì cho vào nhanh. Số thứ tự nằm trong CSDL (nhân bản đồng bộ) nên failover không làm mất chỗ trong hàng. Tắt: `queue off <mã suất>`.
+
+### Phần 10 — Quan sát và khôi phục từ sao lưu (3 phút, bổ sung)
+**Làm:** trên Grafana, để ý ô *Đích ghi theo từng pg-router* rồi chạy lại phần 6 hoặc 7.
+**Chỉ:** ô đổi từ *máy 1* sang *KHÔNG CÓ (chặn ghi)* ở router bị cô lập và *máy 2* ở router còn lại; ô *Khoảng không ghi được gần nhất* cho biết RTO đo thật; biểu đồ req/s theo mã cho thấy 503/428 thay cho 504.
+**Làm tiếp:**
+```
+node deploy/cluster.mjs backup
+node deploy/cluster.mjs restore-drill booking
+```
+**Chỉ:** bản khôi phục có **cùng số vé** với cụm đang chạy, kèm thời gian khôi phục đo được.
+**Nói:** nhân bản đồng bộ chống mất máy, không chống *lỗi người* (lỡ xoá bảng): lỗi đó nhân bản sang máy 2 ngay lập tức. Sao lưu + WAL liên tục cho phép quay về *trước* lúc lỡ tay (`--to="<thời điểm>"`). Bản sao lưu chưa từng khôi phục thử thì coi như chưa có, nên diễn tập là một lệnh.
+
 ### Kết thúc (1 phút)
 Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đầy đủ email. Tóm tắt bằng lời: mọi sự cố vừa rồi, khách chỉ thấy vài chục giây chờ và không mất vé hay email nào.
 
@@ -195,6 +213,11 @@ Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đ�
 | Bật lại dịch vụ email → hộp thư nhận email chờ | < 5 s |
 | `failback` | ~20 s |
 | Đặt vé bình thường (giữ ghế + thanh toán) | 60–120 ms mỗi bước |
+| Cắt mạng máy 1 dưới tải: khách không ghi được (Prometheus, router tốt nhất) | 13 s · 135 vé đã báo thành công, mất 0 |
+| Sao lưu đầy đủ (`backup`) | ~10 s mỗi CSDL · 37 MB nén còn 7,3 MB |
+| Khôi phục thử (`restore-drill`) | 11–14 s · khớp 207/207 vé, 585/585 ghế, WAL đi qua 3 timeline (failover + failback) |
+| Khôi phục về thời điểm (`--to`) | 18 s · đúng 70 vé tạo trước mốc đó |
+| Phòng chờ: 200 khách vào hàng cùng lúc | 200/200 vào hàng, ~11 s cho tất cả vào, 199 giữ ghế 201 (lần đầu sau khi nghỉ có thể vài 504 — xem mục 5) |
 
 **Thí nghiệm trên trang quản trị** (đo 25/11/2026, laptop tập dượt, mỗi dịch vụ giới hạn 1 CPU và 256 MiB, 3 nút chạy chung 1 laptop):
 
@@ -236,6 +259,12 @@ Trước khi dùng `NOWAIT`, khoá bi quan với 100 khách cho **0** người g
 | `status` báo có thư trong hàng đợi thư hỏng | `node deploy/clusterctl.mjs dlq` xem lý do; sửa xong thì `dlq --replay` |
 | Khách thấy *Đang rất đông khách, thử lại sau vài giây* | Cắt tải bình thường khi quá tải; trang tự gửi lại theo `Retry-After`. `clusterctl status` hiện giới hạn hiện tại ("đang ghi x/y") |
 | `status` báo *vi phạm bất biến* | `node deploy/clusterctl.mjs audit`: liệt kê vé nào, ghế nào; cần người xử lý |
+| Website hiện *Đang xếp hàng* mà không định demo phòng chờ | `node deploy/cluster.mjs queue` xem suất nào đang bật, `queue off <mã suất>` |
+| `backup` báo *CSDL chính không chạy trên máy này* | Chạy lệnh trên máy đang giữ CSDL chính (`clusterctl roles`) |
+| `backup` báo lỗi system-id / stanza không khớp | Kho sao lưu thuộc cụm cũ: `docker volume rm moviebook-backup` (khi đã `down`) rồi `up` lại |
+| Grafana trống | `obs on` lại; `http://localhost:9090/targets` phải có 4 đích UP |
+| Phòng chờ / bão giữ ghế: lần đầu sau khi nghỉ có vài 504 rồi *Circuit Breaker Open* | Laptop thỉnh thoảng đứng 1–3 s (đã loại trừ: checkpoint, vòng cấp quyền CSDL). Cầu dao mở đúng thiết kế và tự đóng sau 15 s; thanh toán có cầu dao riêng nên không bị chặn. 3 máy thật không có nguồn nhiễu này |
+| Sửa code một dịch vụ rồi muốn dựng lại riêng nó | `docker compose … up -d --build --no-deps <dịch vụ>`. **Thiếu `--no-deps`** thì compose dựng lại cả CSDL / router phụ thuộc → failover ngoài ý muốn (đã gặp: timeline nhảy 3 → 5, cụm tự hồi phục, 0 vé mất) |
 | Mọi thứ rối | `down all --wipe` → `up all --no-build` → preflight (khoảng 2 phút) |
 
 ---
@@ -247,7 +276,9 @@ Trước khi dùng `NOWAIT`, khoá bi quan với 100 khách cho **0** người g
 3. **Node 3 chết thì sao?** Máy 1 + Máy 2 vẫn là 2/3, mọi thứ chạy bình thường. Chết thêm một máy nữa thì hệ thống dừng nhận ghi để giữ dữ liệu đúng.
 4. **Có mất vé khi failover không?** Không, với vé đã báo thành công. CSDL chính chỉ trả lời "xong" khi bản sao đã nhận WAL (commit đồng bộ `ANY 1`). Đã đo: cắt mạng máy 1 khi 8 khách đặt liên tục; nếu tắt commit đồng bộ (`cluster.mjs sync off`) thì mất 14/145 vé đã báo 201, còn bật thì mất 0. Bản sao chết thật (máy chính vẫn thấy trọng tài) thì sau 6 s hệ thống tự chuyển về bất đồng bộ để bán tiếp; trong khoảng đó lệnh ghi chờ chứ không lỗi.
 5. **Bộ cân bằng tải gửi lại yêu cầu đặt vé sang máy kia có gây đặt trùng không?** Không. Mỗi yêu cầu mang một mã riêng (idempotency key), gửi lại thì nhận đúng kết quả cũ. Tệ nhất là nhận "ghế đã có người giữ".
-6. **Email có thể bị gửi 2 lần không?** Hàng đợi bảo đảm "ít nhất một lần", nên có thể nhận trùng sự kiện. Trước khi gửi, dịch vụ email "nhận phần" đơn bằng `SET mail:<mã đơn> NX` trên Redis Master, dùng chung cho cả 2 máy. Bản trùng đến máy nào cũng thấy *đã gửi* và bỏ qua. Đã thử phát lại cùng một sự kiện 3 lần: cả hai máy đều bỏ qua, hộp thư chỉ có 1 email. Nếu máy đang gửi chết giữa chừng, quyền gửi tự hết hạn sau 60 s để máy kia gửi thay. Khi Redis không trả lời, dịch vụ quay về dùng bộ nhớ tại chỗ: vẫn gửi được, chỉ hiếm khi có thể trùng.
+6. **Email có thể bị gửi 2 lần không?** Hàng đợi bảo đảm "ít nhất một lần", nên có thể nhận trùng sự kiện. Trước khi gửi, dịch vụ email "nhận phần" đơn bằng một dòng trong bảng `email_deliveries` của `booking_db` (`INSERT … ON CONFLICT`, nguyên tử), dùng chung cho cả 2 máy và được nhân bản đồng bộ. Bản trùng đến máy nào cũng thấy *đã gửi* và bỏ qua (`verify.mjs dedupe` phát lại một sự kiện đã gửi: hộp thư không thêm email nào). Máy đang gửi chết giữa chừng thì quyền gửi hết hạn sau 60 s để máy kia gửi thay. Trước đây việc này nằm trên Redis; giờ Redis chết hay mất dữ liệu khi đổi Master cũng không gây gửi trùng. Redis chỉ còn là cache sơ đồ ghế, và mất Redis thì đọc thẳng CSDL.
+13. **Có giám sát và sao lưu không?** Có, bản gọn: Prometheus + Grafana (phần 10) thu số liệu của 2 gateway và 2 pg-router; pgBackRest sao lưu đầy đủ + lưu WAL liên tục, `restore-drill` khôi phục thử và so số liệu. Chưa có cảnh báo tự gửi (Alertmanager) và kho sao lưu ngoài cụm: trên 3 máy thật cần ổ mạng chung cho volume `moviebook-backup`.
+14. **Vì sao mỗi dịch vụ có người dùng CSDL riêng?** Giới hạn thiệt hại: dịch vụ email bị chiếm quyền chỉ đụng được bảng `email_deliveries`, không đọc được đơn hay email khách. Lược đồ đổi bằng migration có đánh số (bảng `migrations`), không còn để ORM tự sửa bảng lúc khởi động.
 7. **Failover mất bao lâu?** Đo dưới tải: tắt CSDL chính → ghi gián đoạn 5–6 s; cắt mạng máy 1 → khoảng 12 s (phải chờ chắc chắn máy 1 mất liên lạc thật). Rút ngắn nữa thì dễ chuyển nhầm khi mạng chập chờn.
 8. **Thanh toán có thật không?** Mô phỏng. Chỗ gắn cổng thanh toán thật nằm ở bước "chốt vé" (`confirmHold` trong booking-service).
 9. **CSDL chết đúng lúc đang ghi vé thì sao?** Booking phân biệt ba kết quả: đã ghi, chắc chắn chưa ghi, và không rõ. Chỉ khi đọc lại được CSDL và chắc chắn chưa có vé thì mới nhả ghế. Không rõ thì giữ ghế và báo khách gửi lại (cùng mã yêu cầu nên không đặt trùng). Mỗi phút một job đối soát so vé với ghế giữa 2 CSDL: đơn đã trả tiền mà thiếu vé thì ghi nốt, ghế gắn mã đơn mà không có vé quá 2 phút thì nhả, và kiểm "mỗi vé đúng một ghế". Chứng minh: `node deploy/clusterctl.mjs audit` sau phần 6 phải ra 0 vi phạm.

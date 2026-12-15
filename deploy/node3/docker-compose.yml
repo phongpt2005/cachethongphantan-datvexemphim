@@ -63,10 +63,17 @@ services:
     cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
       RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-movie_booking_cluster_cookie_2026}  # init sinh ngẫu nhiên; giá trị cũ chỉ còn cho cụm dựng trước đây
+      # Tắt "chờ bận" của bộ lập lịch Erlang: luồng rảnh nhả CPU ngay thay vì quay vòng chờ việc (3 broker + Postgres chung 1 laptop)
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]
     ports: ["${BIND_IP:-0.0.0.0}:15694:15672", "${BIND_IP:-0.0.0.0}:5692:5672"]
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # Kiểm cổng phân tán Erlang 25672 (mở khi máy ảo Erlang đã chạy = đúng nghĩa của `ping` cũ) thay cho `rabbitmq-diagnostics
+      # ping`: lệnh đó dựng hẳn một máy ảo Erlang mỗi lần -> mỗi 5 s một cú 100–240% CPU trên từng broker (đo bằng docker stats;
+      # bên trong broker ngủ ~100%), lấy CPU của Postgres trên laptop chạy chung 3 máy -> vài yêu cầu quá hạn chót lúc mở bán.
+      # KHÔNG kiểm cổng AMQP 5672: dựng cụm mới, broker máy 1 chờ broker máy 2/3 lập cụm rồi mới mở 5672, mà máy 2/3 lại chờ
+      # máy 1 khoẻ -> kẹt (đã gặp khi dựng lại từ đầu).
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 25672"]
       interval: 5s
       timeout: 5s
       retries: 20

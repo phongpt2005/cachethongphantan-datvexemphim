@@ -38,8 +38,10 @@ services:
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: inventory_db
+      APP_ROLES: inventory_app:${INVENTORY_DB_PASSWORD:-inventory_app_2026}   # tài khoản riêng của inventory-service
       NODE_ID: 1
       NODE_NAME: inv-node1
+      BACKUP_STANZA: inventory   # pgBackRest: lưu WAL liên tục vào kho chung (xem db-cluster/pgbackrest-archive.sh)
       PRIORITY: 100
       INITIAL_ROLE: primary
       ADVERTISE_HOST: ${NODE1_IP}
@@ -48,7 +50,7 @@ services:
       WITNESS: ${NODE3_IP}:5503   # sync_guard: thấy trọng tài mới được hạ về bất đồng bộ
       SYNC_COMMIT: ${SYNC_COMMIT:-on}
     ports: ["${BIND_IP:-0.0.0.0}:5501:5432"]
-    volumes: [pg_inv:/var/lib/postgresql/data]
+    volumes: [pg_inv:/var/lib/postgresql/data, backup:/backup]
 
   pg-book-node1:
     <<: *pg-node
@@ -56,8 +58,11 @@ services:
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: booking_db
+      # booking-service làm chủ CSDL; notification-service chỉ được đụng bảng email_deliveries
+      APP_ROLES: booking_app:${BOOKING_DB_PASSWORD:-booking_app_2026} notify_app:${NOTIFY_DB_PASSWORD:-notify_app_2026}
       NODE_ID: 1
       NODE_NAME: book-node1
+      BACKUP_STANZA: booking   # pgBackRest: lưu WAL liên tục vào kho chung (xem db-cluster/pgbackrest-archive.sh)
       PRIORITY: 100
       INITIAL_ROLE: primary
       ADVERTISE_HOST: ${NODE1_IP}
@@ -66,7 +71,7 @@ services:
       WITNESS: ${NODE3_IP}:5504   # sync_guard: thấy trọng tài mới được hạ về bất đồng bộ
       SYNC_COMMIT: ${SYNC_COMMIT:-on}
     ports: ["${BIND_IP:-0.0.0.0}:5502:5432"]
-    volumes: [pg_book:/var/lib/postgresql/data]
+    volumes: [pg_book:/var/lib/postgresql/data, backup:/backup]
 
   # Ứng dụng luôn ghi qua đây; router tự tìm Primary hiện tại của mỗi cụm
   pg-router:
@@ -107,10 +112,17 @@ services:
     cpu_shares: 2048   # nhịp Raft/heartbeat không bị app chiếm CPU
     environment:
       RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-movie_booking_cluster_cookie_2026}  # init sinh ngẫu nhiên; giá trị cũ chỉ còn cho cụm dựng trước đây
+      # Tắt "chờ bận" của bộ lập lịch Erlang: luồng rảnh nhả CPU ngay thay vì quay vòng chờ việc (3 broker + Postgres chung 1 laptop)
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"
     volumes: [../rabbitmq/cluster.conf:/etc/rabbitmq/conf.d/20-cluster.conf:ro]
     ports: ["${BIND_IP:-0.0.0.0}:15674:15672", "${BIND_IP:-0.0.0.0}:5672:5672"]
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # Kiểm cổng phân tán Erlang 25672 (mở khi máy ảo Erlang đã chạy = đúng nghĩa của `ping` cũ) thay cho `rabbitmq-diagnostics
+      # ping`: lệnh đó dựng hẳn một máy ảo Erlang mỗi lần -> mỗi 5 s một cú 100–240% CPU trên từng broker (đo bằng docker stats;
+      # bên trong broker ngủ ~100%), lấy CPU của Postgres trên laptop chạy chung 3 máy -> vài yêu cầu quá hạn chót lúc mở bán.
+      # KHÔNG kiểm cổng AMQP 5672: dựng cụm mới, broker máy 1 chờ broker máy 2/3 lập cụm rồi mới mở 5672, mà máy 2/3 lại chờ
+      # máy 1 khoẻ -> kẹt (đã gặp khi dựng lại từ đầu).
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 25672"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -127,8 +139,8 @@ services:
       DB_MASTER_PORT: 5432
       DB_REPLICA_HOST: pg-inv-node1  # ĐỌC -> nút CSDL ngay trên máy này
       DB_REPLICA_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres
+      DB_USER: inventory_app
+      DB_PASSWORD: ${INVENTORY_DB_PASSWORD:-inventory_app_2026}
       DB_NAME: inventory_db
       REDIS_MASTER_HOST: redis   # Redis Master nằm ngay trên máy này: không vòng ra IP máy rồi quay lại
       REDIS_MASTER_PORT: 6379
@@ -136,6 +148,8 @@ services:
       REDIS_LOCAL_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       LOCK_STRATEGY: ${LOCK_STRATEGY:-pessimistic}
+      # Phát sự kiện "ghế đã đổi" (Redis chỉ còn làm cache, không còn trên đường đúng đắn)
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE2_IP}:5682,amqp://guest:guest@${NODE3_IP}:5692
       PROTO_PATH: /app/shared/protos/inventory.proto
     volumes: [../../shared/protos:/app/shared/protos:ro]
     depends_on:
@@ -157,8 +171,8 @@ services:
       NODE_ID: node1
       DB_HOST: pg-router
       DB_PORT: 5433
-      DB_USER: postgres
-      DB_PASSWORD: postgres
+      DB_USER: booking_app
+      DB_PASSWORD: ${BOOKING_DB_PASSWORD:-booking_app_2026}
       DB_NAME: booking_db
       INVENTORY_GRPC_URL: inventory-service:50052
       # Broker tại chỗ trước, 2 broker máy khác để dự phòng (broker máy này chết vẫn gửi được sự kiện)
@@ -194,10 +208,13 @@ services:
       # Email vé gửi tới hộp thư Mailpit trên Node 3
       SMTP_HOST: ${NODE3_IP}
       SMTP_PORT: 1025
-      # Chống gửi email trùng: đánh dấu đơn đã gửi trong Redis Master, dùng chung cho dịch vụ email của cả 2 máy
-      REDIS_HOST: ${NODE1_IP}
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # Chống gửi email trùng: quyền gửi ghi trong bảng email_deliveries của booking_db (qua pg-router -> CSDL chính),
+      # tài khoản notify_app chỉ có quyền trên đúng bảng đó
+      DELIVERY_DB_HOST: pg-router
+      DELIVERY_DB_PORT: 5433
+      DELIVERY_DB_USER: notify_app
+      DELIVERY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:-notify_app_2026}
+      DELIVERY_DB_NAME: booking_db
     depends_on:
       rabbitmq: { condition: service_healthy }
 
@@ -220,9 +237,8 @@ services:
       NODE1_IP: ${NODE1_IP}
       NODE2_IP: ${NODE2_IP}
       NODE3_IP: ${NODE3_IP}
-      # Nghe sự kiện "ghế đã đổi" (Redis pub/sub) để đẩy SSE tới trình duyệt
-      REDIS_HOST: redis
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # Nghe sự kiện "ghế đã đổi" (exchange fanout trên cụm RabbitMQ) để đẩy SSE tới trình duyệt
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE2_IP}:5682,amqp://guest:guest@${NODE3_IP}:5692
       # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       GRPC_DEADLINE_MS: 1500
@@ -239,3 +255,8 @@ services:
 volumes:
   pg_inv:
   pg_book:
+  # Kho sao lưu pgBackRest dùng chung cho cả cụm. Tập dượt 1 máy: 2 "máy" thấy cùng 1 volume.
+  # 3 máy thật: gắn volume này vào ổ mạng chung (NFS / SMB), nếu không mỗi máy chỉ giữ WAL của lúc nó làm CSDL chính.
+  backup:
+    name: moviebook-backup
+    external: true

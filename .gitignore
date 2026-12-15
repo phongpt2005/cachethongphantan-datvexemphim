@@ -22,3 +22,6 @@ Thumbs.db
 *.swo
 .idea/
 deploy/cluster.env
+
+# Lịch sử yêu cầu do deploy/test/chaos.mjs ghi ra mỗi lần chạy
+chaos-history.json

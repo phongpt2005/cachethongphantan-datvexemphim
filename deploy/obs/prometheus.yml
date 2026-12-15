@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 2s
+  scrape_timeout: 1500ms
+  evaluation_interval: 5s
+scrape_configs:
+  # Đích lấy từ file do `cluster.mjs obs on` sinh theo NODE1_IP / NODE2_IP -> đổi IP không phải sửa file này
+  - job_name: gateway
+    file_sd_configs: [{ files: [/etc/prometheus/targets/gateway.json], refresh_interval: 10s }]
+  - job_name: pg-router
+    file_sd_configs: [{ files: [/etc/prometheus/targets/pg-router.json], refresh_interval: 10s }]
+  - job_name: prometheus
+    static_configs: [{ targets: ['localhost:9090'] }]

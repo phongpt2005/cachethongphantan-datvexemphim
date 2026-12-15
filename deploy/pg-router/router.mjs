@@ -43,6 +43,10 @@ const routes = (process.env.ROUTES || '').split(';').filter(Boolean).map((spec) 
     repmgr: [],
     sockets: new Set(),
     history: [],
+    changes: 0,          // số lần đổi đích ghi (Prometheus: pgrouter_primary_changes_total)
+    noPrimarySince: 0,   // đang không có đích ghi từ lúc nào (0 = đang có)
+    lastGapS: 0,         // khoảng không ghi được gần nhất (giây)
+    connectionsTotal: 0,
   };
 });
 
@@ -139,6 +143,9 @@ async function check(route) {
     log(`${route.name}: PRIMARY ${route.primary?.addr || '(không có)'} -> ${next?.addr || '(không có)'} · cắt ${route.sockets.size} kết nối cũ`);
     route.history.push({ at: new Date().toISOString(), from: route.primary?.addr || null, to: next?.addr || null, quorum: ok });
     route.history = route.history.slice(-20);
+    route.changes++;
+    if (!next) route.noPrimarySince ||= Date.now();
+    else if (route.noPrimarySince) { route.lastGapS = (Date.now() - route.noPrimarySince) / 1000; route.noPrimarySince = 0; }
     route.primary = next ? { ...next } : null;
     for (const s of route.sockets) s.destroy();
   }
@@ -187,7 +194,38 @@ for (const route of routes) {
   loop();
 }
 
+// Số liệu dạng Prometheus: có đích ghi không, thấy bao nhiêu nút, đổi đích bao nhiêu lần, khoảng không ghi được gần nhất
+function metrics() {
+  const id = process.env.NODE_ID || os.hostname();
+  const L = (r, extra = '') => `{router="${id}",route="${r.name}"${extra}}`;
+  const out = [
+    '# HELP pgrouter_has_primary 1 nếu router đang có đích ghi (CSDL chính) cho route',
+    '# TYPE pgrouter_has_primary gauge',
+    ...routes.map((r) => `pgrouter_has_primary${L(r)} ${r.primary ? 1 : 0}`),
+    '# HELP pgrouter_quorum_ok 1 nếu router thấy đa số nút (không tự chặn ghi)',
+    '# TYPE pgrouter_quorum_ok gauge',
+    ...routes.map((r) => `pgrouter_quorum_ok${L(r)} ${r.quorum.ok ? 1 : 0}`),
+    '# TYPE pgrouter_nodes_visible gauge',
+    ...routes.map((r) => `pgrouter_nodes_visible${L(r)} ${r.quorum.visible}`),
+    '# HELP pgrouter_primary_node chỉ số nút đang là CSDL chính (1 = máy 1, 2 = máy 2, 0 = không có)',
+    '# TYPE pgrouter_primary_node gauge',
+    ...routes.map((r) => `pgrouter_primary_node${L(r)} ${r.primary ? r.backends.findIndex((b) => b.addr === r.primary.addr) + 1 : 0}`),
+    '# TYPE pgrouter_primary_changes_total counter',
+    ...routes.map((r) => `pgrouter_primary_changes_total${L(r)} ${r.changes}`),
+    '# HELP pgrouter_write_gap_seconds khoảng không ghi được gần nhất (đang diễn ra thì tính tới hiện tại)',
+    '# TYPE pgrouter_write_gap_seconds gauge',
+    ...routes.map((r) => `pgrouter_write_gap_seconds${L(r)} ${r.noPrimarySince ? (Date.now() - r.noPrimarySince) / 1000 : r.lastGapS}`),
+    '# TYPE pgrouter_connections gauge',
+    ...routes.map((r) => `pgrouter_connections${L(r)} ${r.sockets.size}`),
+  ];
+  return out.join('\n') + '\n';
+}
+
 http.createServer((req, res) => {
+  if (req.url === '/metrics') {
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    return res.end(metrics());
+  }
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify({
     router: os.hostname(),

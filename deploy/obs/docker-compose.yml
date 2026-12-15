@@ -1,0 +1,44 @@
+# Quan sát (bản gọn): Prometheus thu số liệu 2 gateway + 2 pg-router mỗi 2 s, Grafana vẽ sẵn 1 bảng điều khiển.
+# Chạy trên MÁY 2 (máy 3 chỉ là trọng tài, giữ nhẹ). Không nằm trên đường xử lý đơn: tắt đi hệ thống vẫn bán vé bình thường.
+#   node deploy/cluster.mjs obs on   -> sinh danh sách đích (targets/*.json) từ cluster.env rồi dựng
+#   node deploy/cluster.mjs obs off
+name: moviebook-obs
+services:
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./targets:/etc/prometheus/targets:ro
+      - prom_data:/prometheus
+    ports: ["${BIND_IP:-0.0.0.0}:9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { memory: 256M }
+  grafana:
+    image: grafana/grafana:10.4.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_TOKEN:-admin}
+      # Xem không cần đăng nhập (chỉ đọc) để demo; sửa bảng thì đăng nhập admin / ADMIN_TOKEN
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/moviebook.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["${BIND_IP:-0.0.0.0}:3300:3000"]
+    depends_on: [prometheus]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { memory: 256M }
+volumes:
+  prom_data:
