@@ -16,10 +16,16 @@
 // sse      đặt ghế qua máy 1 -> trình duyệt đang mở suất đó ở máy 2 nhận sự kiện "seats" (qua RabbitMQ)
 // queue    phòng chờ ảo: không vé -> 428, vé giả -> 428, vào hàng -> được cho vào -> giữ ghế 201
 // metrics  /metrics của 2 gateway và 2 pg-router đúng định dạng Prometheus
+// opening  phòng chờ có giờ mở bán: trước giờ -> 428 "chưa tới giờ", vị trí đẩy qua SSE mỗi giây, qua giờ -> giữ ghế 201
+// soldout  suất hết ghế trống đang bật phòng chờ -> người trong hàng nhận soldOut + suất khác còn ghế (bỏ qua nếu không có suất hết ghế)
+// fence    đặt thẳng với requestId đã bị bù trừ huỷ (hàng rào "aborted") -> 503, không ra vé, ghế vẫn trống
+// obs      (nếu đang bật obs) 13 đích Prometheus UP, luật cảnh báo hợp lệ, Alertmanager sống
+// proto    buf breaking: shared/protos tương thích với commit HEAD
 // Mã thoát 1 nếu có bài FAIL.
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const G1 = 'http://127.0.0.1:3000', G2 = 'http://127.0.0.1:3100', LB = 'http://127.0.0.1:8090';
 const rid = () => crypto.randomUUID();
@@ -200,14 +206,25 @@ Object.assign(tests, {
 
   async queue() {
     const sid = await st(6);
+    try { await this['_queue'](sid); } finally { await http('POST', `${G1}/admin/queue/${sid}`, { active: false }, { 'x-admin-token': ADMIN }); }
+  },
+
+  async _queue(sid) {
     const adm = { 'x-admin-token': ADMIN };
     const on = await http('POST', `${G1}/admin/queue/${sid}`, { active: true }, adm);
     ok(on.status === 201 && on.data?.active, `bật phòng chờ suất ${sid}`, `${on.status}`);
     const seat = (await freeSeats(sid))[0];
     const body = { showtimeId: sid, seatIds: [seat.id], userName: 'Hang cho', email: 'q@example.com', requestId: rid() };
-    await sleep(2500); // gateway kia biết suất vừa bật hàng sau tối đa ~2 s (danh sách suất đang bật làm mới mỗi 2 s)
-    const noTicket = await http('POST', `${G2}/holds`, body);
-    ok(noTicket.status === 428, 'giữ ghế không có vé xếp hàng -> 428', `${noTicket.status}`);
+    // Gateway kia biết suất vừa bật hàng sau ~2 s (danh sách làm mới mỗi 2 s, chậm hơn khi CSDL bận). Thăm dò bằng
+    // requestId riêng mỗi lần: một lần lọt qua (201) thì nhả ngay để không giữ ghế của bài sau.
+    let noTicket, t0g = Date.now();
+    for (let i = 0; i < 16; i++) {
+      noTicket = await http('POST', `${G2}/holds`, { ...body, requestId: rid() });
+      if (noTicket.status === 428) break;
+      if (noTicket.data?.holdId) await http('DELETE', `${G2}/holds/${noTicket.data.holdId}`);
+      await sleep(500);
+    }
+    ok(noTicket.status === 428, `giữ ghế không có vé xếp hàng -> 428 (máy 2 biết suất bật hàng sau ${Date.now() - t0g} ms)`, `${noTicket.status}`);
     const forged = await http('POST', `${G2}/holds`, body, { 'X-Queue-Ticket': `${sid}.${on.data?.epoch}.1.9999999999.AAAAAAAAAAAAAAAAAAAAAA` });
     ok(forged.status === 428, 'vé xếp hàng tự chế (sai chữ ký) -> 428', `${forged.status}`);
     const j = await http('POST', `${G1}/queue/${sid}/join`);
@@ -227,6 +244,99 @@ Object.assign(tests, {
     ok(off.status === 201 && !off.data?.active, 'tắt phòng chờ');
   },
 
+  async opening() {
+    const sid = await st(7);
+    try { await this['_opening'](sid); } finally { await http('POST', `${G1}/admin/queue/${sid}`, { active: false }, { 'x-admin-token': ADMIN }); }
+  },
+
+  async _opening(sid) {
+    const adm = { 'x-admin-token': ADMIN };
+    const on = await http('POST', `${G1}/admin/queue/${sid}`, { active: true, opensInSeconds: 6 }, adm);
+    ok(on.status === 201 && on.data?.opensAt, `bật phòng chờ suất ${sid}, mở bán lúc ${on.data?.opensAt}`);
+    const j = await http('POST', `${G2}/queue/${sid}/join`);
+    ok(j.data?.ticket && j.data.opensInSeconds > 0 && !j.data.admitted, `vào hàng trước giờ mở bán: số ${j.data?.seq}, còn ${j.data?.opensInSeconds} s`);
+    const seat = (await freeSeats(sid))[0];
+    const body = { showtimeId: sid, seatIds: [seat.id], userName: 'Mo ban', email: 'open@example.com', requestId: rid() };
+    const early = await http('POST', `${G1}/holds`, body, { 'X-Queue-Ticket': j.data?.ticket });
+    ok(early.status === 428 && /giờ mở bán/.test(early.data?.message || ''), 'giữ ghế trước giờ mở bán -> 428 "chưa tới giờ"', `${early.status} ${early.data?.message}`);
+    // Vị trí đẩy qua SSE (cùng đường với trang web), đọc tới khi tới lượt
+    const ac = new AbortController();
+    const events = [];
+    const res = await fetch(`${G1}/queue/${sid}/events?ticket=${encodeURIComponent(j.data?.ticket)}`, { signal: ac.signal });
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15000) {
+      const { value, done } = await Promise.race([reader.read(), sleep(2000).then(() => ({ value: null, done: false }))]);
+      if (done) break;
+      if (value) buf += dec.decode(value, { stream: true });
+      for (const m of buf.matchAll(/event: position\ndata: (.*)\n\n/g)) events.push(JSON.parse(m[1]));
+      buf = buf.slice(buf.lastIndexOf('\n\n') + 2);
+      if (events.at(-1)?.admitted) break;
+    }
+    ac.abort();
+    const last = events.at(-1);
+    ok(events.length >= 3 && last?.admitted, `SSE đẩy ${events.length} sự kiện vị trí (đếm ngược ${events[0]?.opensInSeconds} s -> 0), tới lượt sau ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    const h = await http('POST', `${G1}/holds`, body, { 'X-Queue-Ticket': j.data?.ticket });
+    ok(h.status === 201, 'qua giờ mở bán -> giữ ghế 201', `${h.status}`);
+    if (h.data?.holdId) await http('DELETE', `${G1}/holds/${h.data.holdId}`);
+    await http('POST', `${G1}/admin/queue/${sid}`, { active: false }, adm);
+  },
+
+  async soldout() {
+    const all = (await http('GET', `${G1}/showtimes`)).data?.showtimes || [];
+    const full = all.find((x) => x.availableSeats === 0);
+    if (!full) { console.log('SKIP không có suất nào hết ghế trống (cụm mới dựng) — chạy lại sau vài lần chaos'); return; }
+    const adm = { 'x-admin-token': ADMIN };
+    await http('POST', `${G1}/admin/queue/${full.id}`, { active: true }, adm);
+    const j = await http('POST', `${G1}/queue/${full.id}/join`);
+    let q = null;
+    for (let i = 0; i < 10; i++) { // gateway đọc số ghế trống 3 s/lần cho các suất đang bật hàng
+      q = (await http('GET', `${G1}/queue/${full.id}/status`, null, { 'X-Queue-Ticket': j.data?.ticket })).data;
+      if (q?.soldOut) break;
+      await sleep(700);
+    }
+    const alt = q?.alternatives || [];
+    ok(q?.soldOut && alt.every((a) => a.availableSeats > 0 && a.id !== full.id), `suất ${full.id} (${full.movieName}) hết ghế -> người trong hàng được báo, kèm ${alt.length} suất khác còn ghế`, alt.map((a) => `${a.id}:${a.availableSeats}`).join(' '));
+    await http('POST', `${G1}/admin/queue/${full.id}`, { active: false }, adm);
+  },
+
+  async fence() {
+    // Mô phỏng đúng tình huống chaos đã lộ: lần bù trừ (nhả ghế) của một requestId đã thắng hàng rào "aborted";
+    // lần gửi lại cùng requestId sau đó KHÔNG được ghi vé (ghế có thể đã về tay người khác).
+    const sid = await st(8);
+    const seat = (await freeSeats(sid))[0];
+    const R = rid();
+    const db = primaryOf('book', 'booking_db');
+    psql(db, 'booking_db', `INSERT INTO request_fences (request_id, state) VALUES ('${R}', 'aborted')`);
+    const b = await http('POST', `${LB}/booking`, { showtimeId: sid, seatIds: [seat.id], userName: 'Fence', requestId: R });
+    const tickets = Number(psql(db, 'booking_db', `SELECT count(*) FROM bookings WHERE request_id = '${R}'`));
+    await sleep(500);
+    const still = (await freeSeats(sid)).some((x) => x.id === seat.id);
+    ok(b.status === 503 && tickets === 0 && still, `requestId đã bị huỷ -> ${b.status}, ${tickets} vé, ghế ${seat.seatCode} ${still ? 'vẫn trống' : 'KHÔNG còn trống'}`, String(b.data?.message || ''));
+    const R2 = rid();
+    const ok2 = await http('POST', `${LB}/booking`, { showtimeId: sid, seatIds: [seat.id], userName: 'Fence', requestId: R2 });
+    const st2 = psql(db, 'booking_db', `SELECT state FROM request_fences WHERE request_id = '${R2}'`);
+    ok(ok2.status === 201 && st2 === 'committed', `requestId mới -> 201, hàng rào ghi "${st2}" cùng giao dịch với vé`);
+  },
+
+  async obs() {
+    const am = await http('GET', 'http://127.0.0.1:9093/-/healthy', null, {}, 2000);
+    if (am.status !== 200) { console.log('SKIP obs chưa bật (node deploy/cluster.mjs obs on)'); return; }
+    const t = (await http('GET', 'http://127.0.0.1:9090/api/v1/targets')).data?.data?.activeTargets || [];
+    const down = t.filter((x) => x.health !== 'up').map((x) => x.labels.instance);
+    ok(t.length >= 13 && !down.length, `Prometheus: ${t.length - down.length}/${t.length} đích UP`, down.join(', '));
+    const rules = ((await http('GET', 'http://127.0.0.1:9090/api/v1/rules')).data?.data?.groups || []).flatMap((g) => g.rules);
+    const bad = rules.filter((r) => r.health !== 'ok').map((r) => r.name);
+    ok(rules.length >= 8 && !bad.length, `${rules.length} luật cảnh báo hợp lệ, đang bật: ${rules.filter((r) => r.state === 'firing').map((r) => r.name).join(', ') || 'không'}`, bad.join(', '));
+  },
+
+  async proto() {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./proto-check.mjs', import.meta.url))], { encoding: 'utf8' });
+    ok(r.status === 0, 'buf breaking: proto tương thích với HEAD', (r.stdout + r.stderr).trim().split('\n').slice(0, 2).join(' | '));
+  },
+
   async metrics() {
     for (const [n, url, must] of [
       ['gateway máy 1', `${G1}/metrics`, ['http_requests_total{', 'gateway_bulkhead_limit{', 'http_request_duration_seconds_bucket{']],
@@ -242,7 +352,7 @@ Object.assign(tests, {
   },
 });
 
-const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(tests);
+const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(tests).filter((n) => !n.startsWith('_'));
 for (const name of names) {
   console.log(`== ${name}`);
   if (!tests[name]) { ok(false, `không có bài "${name}"`); continue; }

@@ -135,6 +135,12 @@ services:
     container_name: inventory-node1
     environment:
       NODE_ID: node1
+      # Trace (chỉ lúc demo): node deploy/cluster.mjs trace on|off -> Jaeger trên máy 2
+      TRACING: ${TRACING:-off}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${NODE2_IP}:4318
+      OTEL_SERVICE_NAME: inventory-service
+      CATALOG_DAYS: ${CATALOG_DAYS:-3}   # số ngày tới được mở bán (seed chỉ thêm suất mới, không đụng vé cũ)
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node1
       DB_MASTER_HOST: pg-router      # GHI -> Primary hiện tại (có thể đang ở máy 2)
       DB_MASTER_PORT: 5432
       DB_REPLICA_HOST: pg-inv-node1  # ĐỌC -> nút CSDL ngay trên máy này
@@ -169,6 +175,11 @@ services:
     # không đặt container_name để có thể --scale booking-service=N
     environment:
       NODE_ID: node1
+      # Trace (chỉ lúc demo): node deploy/cluster.mjs trace on|off -> Jaeger trên máy 2
+      TRACING: ${TRACING:-off}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${NODE2_IP}:4318
+      OTEL_SERVICE_NAME: booking-service
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node1
       DB_HOST: pg-router
       DB_PORT: 5433
       DB_USER: booking_app
@@ -204,6 +215,11 @@ services:
     container_name: notification-node1
     environment:
       NODE_ID: node1
+      # Trace (chỉ lúc demo): node deploy/cluster.mjs trace on|off -> Jaeger trên máy 2
+      TRACING: ${TRACING:-off}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${NODE2_IP}:4318
+      OTEL_SERVICE_NAME: notification-service
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node1
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE2_IP}:5682,amqp://guest:guest@${NODE3_IP}:5692
       # Email vé gửi tới hộp thư Mailpit trên Node 3
       SMTP_HOST: ${NODE3_IP}
@@ -225,6 +241,11 @@ services:
     container_name: gateway-node1
     environment:
       NODE_ID: node1
+      # Trace (chỉ lúc demo): node deploy/cluster.mjs trace on|off -> Jaeger trên máy 2
+      TRACING: ${TRACING:-off}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://${NODE2_IP}:4318
+      OTEL_SERVICE_NAME: api-gateway
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=node1
       PORT: 3000
       INVENTORY_GRPC_URL: inventory-service:50052
       BOOKING_GRPC_URL: booking-lb:50051

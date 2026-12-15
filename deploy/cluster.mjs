@@ -11,8 +11,10 @@
 //   node deploy/cluster.mjs policy                              (trên MÁY 1) áp lại policy RabbitMQ: giới hạn giao lại + hàng đợi thư hỏng
 //   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
 //   node deploy/cluster.mjs sync on|off                         (1 laptop) bật/tắt commit đồng bộ lúc chạy (demo mất vé khi cắt mạng)
-//   node deploy/cluster.mjs queue [on|off <suất>]                  phòng chờ ảo lúc mở bán (không tham số: xem các hàng đang mở)
+//   node deploy/cluster.mjs queue [on|off <suất>] [--in=90|--at=20:00]  phòng chờ ảo lúc mở bán, có thể đặt giờ mở bán (không tham số: xem các hàng)
 //   node deploy/cluster.mjs obs on|off                              Prometheus + Grafana bản gọn trên máy 2 (cổng 9090 / 3300)
+//   node deploy/cluster.mjs trace on|off                            trace phân tán (Jaeger :16686), khởi động lại dịch vụ lần lượt từng máy
+//   node deploy/cluster.mjs load [--rates=10,20,40,60,80] [--step=20]  đo sức chịu giữ ghế bằng k6 (trong Docker)
 //   node deploy/cluster.mjs backup [inventory|booking] [--type=full|diff|incr]   sao lưu pgBackRest (backup info: liệt kê)
 //   node deploy/cluster.mjs restore-drill [booking|inventory] [--to=<thời điểm>]  khôi phục thử vào container tạm và so số liệu
 import { spawnSync, execFile } from 'node:child_process';
@@ -234,8 +236,23 @@ if (cmd === 'ip') {
       if (!['t', 'f'].includes(inRecovery)) await new Promise((r) => setTimeout(r, 1000));
     }
     if (inRecovery !== 't') { console.log(`${ct}: ${inRecovery === 'f' ? 'đã là PRIMARY' : 'KHÔNG TRẢ LỜI'}`); continue; }
-    for (let i = 0; i < 30 && sql(ct, 'select pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn()') !== 't'; i++) await new Promise((r) => setTimeout(r, 500));
-    console.log(`${ct}: thăng cấp -> ${sql(ct, 'select pg_promote(true, 30)') === 't' ? 'PRIMARY' : 'LỖI'}`);
+    // Chuyển giao KHÔNG mất lần ghi nào: (1) Primary cũ (máy 2) chuyển sang chỉ đọc và cắt các phiên ghi đang mở,
+    // (2) chờ bản sao máy 1 phát lại tới ĐÚNG vị trí WAL cuối của Primary cũ, (3) mới thăng cấp. Trước đây thăng cấp
+    // ngay khi bản sao "bắt kịp" trong lúc Primary cũ vẫn nhận ghi tới khi fencing chạy (~3 s) -> lần ghi đó bị tua mất.
+    const old = ct.replace('node1', 'node2');
+    sql(old, "ALTER SYSTEM SET default_transaction_read_only = on");
+    sql(old, 'select pg_reload_conf()');
+    sql(old, "select count(pg_terminate_backend(pid)) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid() and usename not in ('postgres','repmgr')");
+    const target = sql(old, 'select pg_current_wal_lsn()');
+    let caught = false;
+    for (let i = 0; i < 60 && !(caught = target && sql(ct, `select pg_last_wal_replay_lsn() >= '${target}'::pg_lsn`) === 't'); i++) await new Promise((r) => setTimeout(r, 500));
+    if (!caught) {
+      // Không bắt kịp trong 30 s: trả quyền ghi cho máy 2, không chuyển giao (an toàn hơn mất dữ liệu)
+      sql(old, 'ALTER SYSTEM RESET default_transaction_read_only'); sql(old, 'select pg_reload_conf()');
+      console.log(`${ct}: bản sao chưa bắt kịp ${target || '?'} sau 30 s -> HUỶ chuyển giao, máy 2 vẫn là Primary`);
+      continue;
+    }
+    console.log(`${ct}: thăng cấp -> ${sql(ct, 'select pg_promote(true, 30)') === 't' ? 'PRIMARY' : 'LỖI'} (máy 2 chỉ đọc trong lúc chuyển, máy 1 đã bắt kịp ${target})`);
   }
   console.log('Chờ máy 2 tự hạ cấp về STANDBY…');
   for (let i = 0; i < 60; i++) {
@@ -323,30 +340,104 @@ if (cmd === 'ip') {
     const group = (node, port) => ({ targets: [`${env[`NODE${node}_IP`]}:${port}`], labels: { node: `node${node}` } });
     fs.writeFileSync(path.join(t, 'gateway.json'), JSON.stringify([group(1, 3000), group(2, 3100)], null, 2));
     fs.writeFileSync(path.join(t, 'pg-router.json'), JSON.stringify([group(1, 8008), group(2, 8018)], null, 2));
-    run([...obsArgs, 'up', '-d']);
+    // postgres-exporter: tài khoản riêng "monitor" (chỉ quyền pg_monitor), tạo trên CSDL chính -> nhân bản sang bản sao
+    const monitorPw = env.MONITOR_DB_PASSWORD || crypto.randomBytes(12).toString('hex');
+    if (!env.MONITOR_DB_PASSWORD) fs.appendFileSync(ENV_FILE, `MONITOR_DB_PASSWORD=${monitorPw}\n`);
+    const dbs = [['inventory_db', 'pg-inv'], ['booking_db', 'pg-book']];
+    for (const [db, prefix] of dbs) {
+      const primary = [`${prefix}-node1`, `${prefix}-node2`].find((ct) =>
+        spawnSync('docker', ['exec', ct, 'psql', '-U', 'postgres', '-tAc', 'select not pg_is_in_recovery()'], { encoding: 'utf8' }).stdout?.trim() === 't');
+      if (!primary) { console.log(`⚠ Không thấy CSDL chính ${db} trên máy này: postgres-exporter sẽ chưa đọc được ${db}`); continue; }
+      const sql = `DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'monitor') THEN CREATE ROLE monitor LOGIN PASSWORD '${monitorPw}';
+        ELSE ALTER ROLE monitor LOGIN PASSWORD '${monitorPw}'; END IF; END $$;
+        GRANT pg_monitor TO monitor; GRANT CONNECT ON DATABASE ${db} TO monitor;`;
+      const r = spawnSync('docker', ['exec', '-i', primary, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'], { input: sql, encoding: 'utf8' });
+      console.log(`${r.status === 0 ? '✔' : '✘'} tài khoản monitor trên ${db} (CSDL chính: ${primary})${r.status === 0 ? '' : ' — ' + r.stderr.trim()}`);
+    }
+    fs.mkdirSync(path.join(DIR, 'obs', 'generated'), { recursive: true });
+    fs.writeFileSync(path.join(DIR, 'obs', 'generated', 'postgres_exporter.yml'),
+      `auth_modules:\n  monitor:\n    type: userpass\n    userpass: { username: monitor, password: "${monitorPw}" }\n    options: { sslmode: disable }\n`);
+    fs.writeFileSync(path.join(t, 'postgres.json'), JSON.stringify(dbs.flatMap(([db, prefix]) => [1, 2].map((n) =>
+      ({ targets: [`${prefix}-node${n}:5432/${db}`], labels: { node: `node${n}`, db } }))), null, 2));
+    run([...obsArgs, 'up', '-d', '--remove-orphans']);
     const host = rehearsal(env) ? 'localhost' : env.NODE2_IP;
     console.log(`\nGrafana   : http://${host}:3300  (xem không cần đăng nhập; sửa: admin / ADMIN_TOKEN trong cluster.env)`);
-    console.log(`Prometheus: http://${host}:9090/targets  (4 đích phải UP: 2 gateway + 2 pg-router)`);
+    console.log(`Prometheus: http://${host}:9090/targets  (12 đích phải UP: 2 gateway, 2 pg-router, 4 CSDL, Redis, 3 RabbitMQ)`);
+    console.log(`Cảnh báo  : http://${host}:9093  (Alertmanager) · email cảnh báo tới Mailpit http://${rehearsal(env) ? 'localhost' : env.NODE3_IP}:8025`);
   } else {
     console.error('Dùng: node deploy/cluster.mjs obs on | off [--wipe]');
     process.exit(1);
   }
+} else if (cmd === 'trace') {
+  // Trace phân tán chỉ bật lúc demo (tốn ~250 MB RAM cho Jaeger + chút CPU mỗi yêu cầu). Biến TRACING trong cluster.env
+  // được đọc lúc tạo container -> phải tạo lại các dịch vụ; làm LẦN LƯỢT máy 2 rồi máy 1 để lúc nào cũng còn một máy bán vé.
+  const mode = args[0];
+  if (!['on', 'off'].includes(mode)) { console.error('Dùng: node deploy/cluster.mjs trace on|off'); process.exit(1); }
+  const env = readEnv();
+  const text = fs.readFileSync(ENV_FILE, 'utf8');
+  fs.writeFileSync(ENV_FILE, /^TRACING=.*$/m.test(text) ? text.replace(/^TRACING=.*$/m, `TRACING=${mode}`) : `${text.replace(/\n?$/, '\n')}TRACING=${mode}\n`);
+  const obsArgs = ['compose', '-f', path.join(DIR, 'obs', 'docker-compose.yml'), '--env-file', ENV_FILE, '--profile', 'trace'];
+  if (mode === 'on') run([...obsArgs, 'up', '-d', 'jaeger']);
+  const apps = ['inventory-service', 'booking-service', 'notification-service', 'api-gateway'];
+  for (const node of ['2', '1']) {
+    const gw = `http://${local(env[`NODE${node}_IP`])}:${node === '1' ? 3000 : 3100}/health/ready`;
+    if (spawnSync('docker', ['inspect', `gateway-node${node}`], { stdio: 'ignore' }).status !== 0) continue; // máy này không chạy node đó
+    console.log(`\n— Máy ${node}: tạo lại ${apps.join(', ')} với TRACING=${mode}`);
+    run([...composeArgs(env, node), 'up', '-d', '--no-deps', '--force-recreate', ...apps]);
+    await waitHealthy([`inventory-node${node}`, `node${node}-booking-service-1`]);
+    for (let i = 0; i < 40; i++) { if ((await fetch(gw).catch(() => null))?.ok) break; await new Promise((r) => setTimeout(r, 1500)); }
+  }
+  if (mode === 'off') run([...obsArgs, 'rm', '-sf', 'jaeger']);
+  const host = rehearsal(env) ? 'localhost' : env.NODE2_IP;
+  console.log(mode === 'on'
+    ? `\nTrace: BẬT. Đặt một vé rồi mở Jaeger http://${host}:16686 -> Service "api-gateway" -> Find Traces.`
+    : '\nTrace: TẮT (đã gỡ Jaeger, dịch vụ không nạp thư viện trace).');
+} else if (cmd === 'load') {
+  // Đo sức chịu giữ ghế bằng k6 (deploy/test/load.k6.js), chạy trong Docker. Tuỳ chọn: --rates=10,20,40 --step=20
+  const opt = (k) => args.find((a) => a.startsWith(`--${k}=`))?.split('=')[1];
+  const out = path.join(DIR, 'test', 'out');
+  fs.mkdirSync(out, { recursive: true });
+  const r = spawnSync('docker', ['run', '--rm', '--add-host', 'host.docker.internal:host-gateway',
+    '-v', `${path.join(DIR, 'test')}:/scripts:ro`, '-v', `${out}:/out`,
+    '-e', `RATES=${opt('rates') || '10,20,40,60,80'}`, '-e', `STEP_S=${opt('step') || 20}`,
+    'grafana/k6:0.54.0', 'run', '--quiet', '--no-color', '/scripts/load.k6.js'], { stdio: 'inherit' });
+  console.log(`Kết quả máy đọc được: ${path.join(out, 'load-summary.json')}`);
+  process.exit(r.status ?? 1);
 } else if (cmd === 'queue') {
   // Phòng chờ ảo cho một suất: queue on <suất> | queue off <suất> | queue (xem các hàng đang mở)
   const env = readEnv();
-  const [mode, sid] = args;
+  const [mode, sid] = args.filter((a) => !a.startsWith('--'));
   const gw = `http://${env.NODE1_IP === REHEARSAL_HOST ? '127.0.0.1' : env.NODE1_IP}:3000`;
   const headers = { 'content-type': 'application/json', 'x-admin-token': env.ADMIN_TOKEN || '' };
+  // Giờ mở bán: --in=<giây từ bây giờ> hoặc --at=HH:MM[:SS] (giờ máy này, hôm nay; đã qua thì là ngày mai)
+  const inS = Number(args.find((a) => a.startsWith('--in='))?.split('=')[1] || 0);
+  const at = args.find((a) => a.startsWith('--at='))?.split('=')[1];
+  let opensAt = '';
+  if (at) {
+    const [h, m, sec = 0] = at.split(':').map(Number);
+    const d = new Date(); d.setHours(h, m, sec, 0);
+    if (Number.isNaN(d.getTime())) { console.error(`--at không hợp lệ: ${at} (dạng 20:00 hoặc 20:00:30)`); process.exit(1); }
+    if (d <= new Date()) d.setDate(d.getDate() + 1);
+    opensAt = d.toISOString();
+  } else if (inS > 0) opensAt = new Date(Date.now() + inS * 1000).toISOString();
   const r = mode === 'on' || mode === 'off'
-    ? await fetch(`${gw}/admin/queue/${encodeURIComponent(sid || '')}`, { method: 'POST', headers, body: JSON.stringify({ active: mode === 'on' }) })
+    ? await fetch(`${gw}/admin/queue/${encodeURIComponent(sid || '')}`, { method: 'POST', headers, body: JSON.stringify({ active: mode === 'on', opensAt }) })
     : await fetch(`${gw}/admin/queue`, { headers });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { console.error(`Lỗi ${r.status}: ${data.message || JSON.stringify(data)}`); process.exit(1); }
-  if (mode === 'on' || mode === 'off') console.log(`Phòng chờ suất ${sid}: ${data.active ? `BẬT (lần mở bán thứ ${data.epoch}) — khách mở suất này sẽ vào hàng` : 'TẮT'}`);
+  if (mode === 'on' || mode === 'off') {
+    console.log(`Phòng chờ suất ${sid}: ${data.active ? `BẬT (lần mở bán thứ ${data.epoch}) — khách mở suất này sẽ vào hàng` : 'TẮT'}`);
+    if (data.active && data.opensAt) console.log(`  Mở bán lúc ${new Date(data.opensAt).toLocaleString('vi-VN')}: trước giờ đó khách nhận số thứ tự nhưng chưa ai được chọn ghế.`);
+  }
   else {
     if (!data.queues?.length) console.log('Không suất nào đang bật phòng chờ. Bật: node deploy/cluster.mjs queue on <mã suất>');
-    for (const q of data.queues || []) console.log(`  suất ${q.showtimeId}: ${q.joined} người đã vào hàng, đã cho vào tới số ${q.admittedUpto}, còn chờ ${q.waiting}`);
-    if (data.queues?.length) console.log(`  gateway máy 1 đang cho vào ${data.admitPerSecondHere} người/giây (theo chỗ trống của ngăn giữ ghế)`);
+    for (const q of data.queues || []) {
+      const when = q.opensInSeconds > 0 ? ` · mở bán sau ${q.opensInSeconds} s` : '';
+      const seats = q.availableSeats == null ? '' : q.soldOut ? ' · HẾT GHẾ TRỐNG (người trong hàng đã được báo)' : ` · còn ${q.availableSeats} ghế`;
+      console.log(`  suất ${q.showtimeId}: ${q.joined} người đã vào hàng, đã cho vào tới số ${q.admittedUpto}, còn chờ ${q.waiting}${when}${seats}`);
+    }
+    if (data.queues?.length) console.log(`  gateway máy 1 đang cho vào ${data.admitPerSecondHere} người/giây (theo chỗ trống của ngăn giữ ghế), ${data.listenersHere} khách nhận vị trí qua SSE`);
   }
 } else if (cmd === 'sync') {
   // Bật/tắt commit đồng bộ khi đang chạy (demo "mất vé hay không": tắt -> isolate -> đếm vé mất; bật -> lặp lại).

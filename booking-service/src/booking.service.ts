@@ -8,6 +8,16 @@ import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import * as os from 'os';
 import { Booking } from './entities/booking.entity';
 import { OutboxEvent } from './entities/outbox-event.entity';
+import { context as otelContext, propagation } from '@opentelemetry/api';
+
+// Ngữ cảnh trace hiện tại dạng header W3C (traceparent), ghi kèm sự kiện outbox: relay gửi sự kiện ở một lượt khác
+// (trace khác) nên nếu không mang theo, trace "đặt vé" đứt ở outbox và email không gắn được vào yêu cầu đã sinh ra nó.
+// Tắt trace -> propagator rỗng -> không ghi gì.
+const currentTraceparent = (): string | undefined => {
+  const carrier: Record<string, string> = {};
+  propagation.inject(otelContext.active(), carrier);
+  return carrier.traceparent;
+};
 import { Hold } from './entities/hold.entity';
 
 interface ReservedSeats {
@@ -55,6 +65,9 @@ type CommitOutcome = 'committed' | 'absent' | 'unknown';
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 // TypeORM + pg trả [rows, affected] cho UPDATE ... RETURNING, và rows cho SELECT
 const rowsOf = (r: any): any[] => (Array.isArray(r?.[0]) ? r[0] : Array.isArray(r) ? r : []);
+class FencedOut extends Error {
+  constructor(readonly requestId: string) { super(`request ${requestId} đã bị huỷ (hàng rào aborted)`); }
+}
 
 @Injectable()
 export class BookingService implements OnModuleInit, OnModuleDestroy {
@@ -140,12 +153,21 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     );
     let inserted = 0;
     try {
-      inserted = await this.dataSource.transaction((manager) => this.insertBookingsWithOutbox(manager, rows));
+      inserted = await this.dataSource.transaction(async (manager) => {
+        // Hàng rào: yêu cầu này đã bị một lần bù trừ trước đó huỷ (ghế có thể đã bị nhả) -> không được ghi vé nữa
+        if ((await this.fence(manager, requestId, 'committed')) !== 'committed') throw new FencedOut(requestId);
+        return this.insertBookingsWithOutbox(manager, rows);
+      });
     } catch (err) {
+      if (err instanceof FencedOut) {
+        // Ghế vừa giữ lại dưới mã này phải trả: hàng rào đã "aborted" nên chắc chắn không bao giờ có vé cho mã này
+        await this.compensateFenced(showtimeId, ids, requestId, 'request đã bị huỷ trước đó');
+        throw new RpcException({ code: status.UNAVAILABLE, message: 'Yêu cầu đặt vé này đã bị huỷ do lỗi trước đó (ghế đã được nhả), vui lòng đặt lại.' });
+      }
       // Lệnh COMMIT có thể đã thành công dù kết nối đứt -> chỉ nhả ghế khi CHẮC CHẮN vé chưa được ghi
       const outcome = await this.commitOutcome(requestId, rows.length);
       if (outcome === 'absent') {
-        await this.compensate(showtimeId, ids, requestId, `save failed: ${err?.message}`);
+        await this.compensateFenced(showtimeId, ids, requestId, `save failed: ${err?.message}`);
         throw new RpcException({
           code: status.UNAVAILABLE,
           message: 'Không lưu được vé (CSDL đang chuyển đổi). Ghế đã được nhả, vui lòng thử lại.',
@@ -202,6 +224,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       if (Date.now() - this.lastCleanup > 10 * 60_000) {
         this.lastCleanup = Date.now();
         await this.dataSource.query(`DELETE FROM outbox_events WHERE sent_at < now() - interval '1 day'`);
+        await this.dataSource.query(`DELETE FROM request_fences WHERE decided_at < now() - interval '7 days'`);
       }
       return done;
     } catch (err) {
@@ -260,6 +283,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
           paymentMethod: first.paymentMethod,
           paymentRef: first.paymentRef,
           createdAt: list[0].createdAt,
+          traceparent: currentTraceparent(),
           node: this.nodeId,
           processedByHost: this.hostname,
         },
@@ -331,7 +355,13 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       const timedOut = err?.name === 'TimeoutError';
       if (timedOut || err?.code === status.UNAVAILABLE || err?.code === status.DEADLINE_EXCEEDED) {
-        await this.compensate(showtimeId, ids, ref, timedOut ? 'reserve timeout' : 'inventory unavailable');
+        // Kết quả KHÔNG RÕ (inventory có thể đã giữ ghế). Lệnh nhả này có thể tới inventory MUỘN, sau khi lần gửi lại
+        // cùng mã đã bán xong ghế -> không bao giờ được nhả ghế đã chốt:
+        //   giữ chỗ (holdSeconds > 0): chỉ nhả ghế đang 'held'; ghế 'booked' chỉ có sau khi thanh toán chốt đơn
+        //   đặt thẳng: ghế giữ ở dạng 'booked' -> phải thắng hàng rào "aborted" trước rồi mới nhả
+        const why = timedOut ? 'reserve timeout' : 'inventory unavailable';
+        if (holdSeconds > 0) await this.compensate(showtimeId, ids, ref, why, true);
+        else await this.compensateFenced(showtimeId, ids, ref, why);
       }
       throw new RpcException({
         // Hết hạn chót -> DEADLINE_EXCEEDED (4) để gateway trả 504 và circuit breaker ghi nhận lỗi
@@ -386,7 +416,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       // Như ghi vé: chỉ nhả ghế khi chắc đơn giữ chỗ chưa được ghi; không rõ thì để ghế tự hết hạn giữ chỗ
       const outcome = await this.holdOutcome(holdId);
       if (outcome === 'absent') {
-        await this.compensate(showtimeId, ids, holdId, `save hold failed: ${err?.message}`);
+        await this.compensate(showtimeId, ids, holdId, `save hold failed: ${err?.message}`, true);
         throw new RpcException({ code: status.UNAVAILABLE, message: 'Chưa giữ được ghế (CSDL đang chuyển đổi), vui lòng thử lại.' });
       }
       if (outcome === 'unknown') throw this.outcomeUnknown(holdId, err);
@@ -442,11 +472,15 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
     try {
       inserted = await this.writeConfirmedHold(hold, rows, paymentMethod, paymentRef);
     } catch (err) {
+      if (err instanceof RpcException && (err.getError() as any)?.code === status.FAILED_PRECONDITION) throw err; // đơn đã bị huỷ / hết hạn
       // Ghế lúc này đã 'booked' bên inventory: nhả nhầm khi vé thật ra đã ghi = bán trùng ghế -> chỉ nhả khi chắc chắn
       const outcome = await this.commitOutcome(holdId, rows.length);
       if (outcome === 'absent') {
+        // Hàng rào trên dòng đơn: chuyển HELD -> FAILED TRƯỚC khi nhả ghế. Một lần bấm thanh toán lại song song (máy khác)
+        // hoặc đã ghi vé xong (đơn CONFIRMED -> không đổi được, không nhả), hoặc sẽ bị từ chối vì đơn không còn HELD.
+        const fenced = await this.holdRepo.update({ id: holdId, status: 'HELD' }, { status: 'FAILED' }).then((r) => !!r.affected).catch(() => false);
+        if (!fenced) throw this.outcomeUnknown(holdId, err);
         await this.compensate(hold.showtimeId, seatIds, holdId, `confirm save failed: ${err?.message}`);
-        await this.holdRepo.update({ id: holdId }, { status: 'FAILED' }).catch(() => {});
         this.logger.warn(`[PAYMENT] (mô phỏng) Hoàn ${total}đ cho ${paymentRef}: không lưu được vé`);
         throw new RpcException({ code: status.UNAVAILABLE, message: 'Không lưu được vé (CSDL đang chuyển đổi). Đã hoàn tiền và trả ghế, vui lòng đặt lại.' });
       }
@@ -485,7 +519,11 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   private writeConfirmedHold(hold: Hold, rows: Booking[], paymentMethod: string, paymentRef: string): Promise<number> {
     return this.dataSource.transaction(async (manager) => {
       const n = await this.insertBookingsWithOutbox(manager, rows);
-      await manager.update(Hold, { id: hold.id }, { status: 'CONFIRMED', paymentMethod, paymentRef });
+      // Chỉ ghi vé khi đơn còn HELD (hoặc đã CONFIRMED bởi lần ghi trước — ghi lại không tạo trùng). Đơn đã FAILED /
+      // EXPIRED / RELEASED nghĩa là ghế có thể đã bị nhả cho người khác -> huỷ cả giao dịch, không để vé trỏ vào ghế đó.
+      const r = await manager.createQueryBuilder().update(Hold).set({ status: 'CONFIRMED', paymentMethod, paymentRef })
+        .where('id = :id AND status IN (:...ok)', { id: hold.id, ok: ['HELD', 'CONFIRMED'] }).execute();
+      if (!r.affected) throw new RpcException({ code: status.FAILED_PRECONDITION, message: 'Đơn giữ chỗ đã bị huỷ hoặc hết hạn — không ghi vé. Bạn chưa bị trừ tiền.' });
       return n;
     });
   }
@@ -546,11 +584,37 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Bước bù trừ của Saga, thử lại vài lần; vẫn lỗi thì ghi log để đối soát
-  private async compensate(showtimeId: string, seatIds: string[], requestId: string, reason: string) {
+  // Dòng quyết định của một requestId (đường đặt thẳng): ghi "want" nếu chưa ai quyết, trả quyết định cuối cùng.
+  // ON CONFLICT DO UPDATE khoá dòng -> lần ghi vé và lần bù trừ chạy song song xếp hàng trên đúng dòng này.
+  async fence(manager: { query: (sql: string, p: any[]) => Promise<any> }, requestId: string, want: 'committed' | 'aborted'): Promise<string> {
+    const rows = rowsOf(await manager.query(
+      `INSERT INTO request_fences (request_id, state) VALUES ($1, $2)
+       ON CONFLICT (request_id) DO UPDATE SET state = request_fences.state RETURNING state`,
+      [requestId, want],
+    ));
+    return rows[0]?.state || '';
+  }
+
+  // Bù trừ đường đặt thẳng: chỉ nhả ghế (kể cả 'booked') khi đã thắng hàng rào "aborted"; vé đã ghi -> không nhả.
+  // Không ghi được hàng rào (CSDL đang chuyển đổi) -> KHÔNG nhả: để đối soát xử lý sau, thà giữ ghế còn hơn bán trùng.
+  private async compensateFenced(showtimeId: string, seatIds: string[], requestId: string, reason: string) {
+    const state = await this.fence(this.dataSource, requestId, 'aborted').catch(() => '');
+    if (state !== 'aborted') {
+      this.logger.warn(`[SAGA] Không nhả ghế requestId=${requestId} (${reason}): ${state === 'committed' ? 'vé đã được ghi bởi lần gửi lại' : 'chưa ghi được hàng rào — để đối soát'}`);
+      return;
+    }
+    await this.compensate(showtimeId, seatIds, requestId, reason);
+  }
+
+  async abortRequest(requestId: string) {
+    return this.fence(this.dataSource, requestId, 'aborted');
+  }
+
+  private async compensate(showtimeId: string, seatIds: string[], requestId: string, reason: string, onlyHeld = false) {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const r = await firstValueFrom(
-          this.inventoryGrpc.releaseSeats({ showtimeId, seatIds, bookingRef: requestId }).pipe(timeout(INVENTORY_DEADLINE_MS)),
+          this.inventoryGrpc.releaseSeats({ showtimeId, seatIds, bookingRef: requestId, onlyHeld }).pipe(timeout(INVENTORY_DEADLINE_MS)),
         );
         this.logger.warn(`[SAGA] Bù trừ requestId=${requestId} (${reason}): nhả ${r?.released ?? 0} ghế`);
         return;

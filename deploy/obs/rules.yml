@@ -1,0 +1,64 @@
+# Luật cảnh báo. Ngưỡng chọn cho demo trên 1 laptop (failover mất ~13 s); chạy thật nên nới "for" để tránh báo giả.
+groups:
+  - name: moviebook
+    rules:
+      # Cả 2 pg-router đều không có CSDL chính để ghi: khách không mua được vé (đang failover hoặc mất cả 2 CSDL)
+      - alert: KhongCoCSDLChinh
+        expr: max by (route) (pgrouter_has_primary) == 0
+        for: 4s
+        labels: { severity: critical }
+        annotations:
+          summary: 'Không còn CSDL chính cho {{ $labels.route }}: khách không ghi được'
+          description: 'Không pg-router nào thấy CSDL chính của {{ $labels.route }}. Bình thường failover tự xong sau ~15 s; kéo dài thì xem node deploy/clusterctl.mjs status.'
+      # Một pg-router mất quorum = máy đó bị cô lập (tự rào, chặn ghi). Hệ thống vẫn bán vé qua máy kia.
+      - alert: MayBiCoLap
+        expr: min by (router) (pgrouter_quorum_ok) == 0
+        for: 6s
+        labels: { severity: warning }
+        annotations:
+          summary: 'pg-router máy {{ $labels.router }} mất quorum (tự chặn ghi)'
+          description: 'Máy {{ $labels.router }} không thấy đủ 2/3 nút CSDL — thường là mất mạng tới 2 máy kia.'
+      - alert: CauDaoMo
+        expr: max by (node, circuit) (gateway_circuit_state) == 2
+        for: 0s
+        labels: { severity: warning }
+        annotations:
+          summary: 'Cầu dao {{ $labels.circuit }} ở gateway {{ $labels.node }} đang mở'
+          description: 'Gateway {{ $labels.node }} từ chối ngay các yêu cầu tới {{ $labels.circuit }} sau nhiều lỗi liên tiếp; tự thử lại sau 15–30 s.'
+      - alert: CatTaiNhieu
+        expr: sum by (node) (rate(gateway_bulkhead_rejected_total[1m])) > 5
+        for: 20s
+        labels: { severity: warning }
+        annotations:
+          summary: 'Gateway {{ $labels.node }} đang cắt tải {{ $value | printf "%.0f" }} yêu cầu/giây'
+          description: 'Quá đông khách so với sức xử lý. Cân nhắc bật phòng chờ cho suất đang mở bán: node deploy/cluster.mjs queue on <suất>.'
+      # CSDL chính có ít bản sao hơn mong đợi: đang chạy với MỘT bản dữ liệu
+      # CSDL chính không còn bản sao nào nhận WAL: đang chạy với MỘT bản dữ liệu (witness không giữ dữ liệu nên không tính)
+      - alert: MatBanSao
+        expr: (pg_replication_is_replica == 0) unless on (instance) pg_stat_replication_pg_wal_lsn_diff
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: 'CSDL chính {{ $labels.instance }} không còn bản sao nào nhận WAL'
+          description: 'Bản sao chết, bị cô lập hoặc đang sao chép lại. Commit đồng bộ tự hạ về bất đồng bộ sau 6 s để vẫn bán vé được.'
+      - alert: BanSaoTre
+        expr: max by (instance) (pg_stat_replication_pg_wal_lsn_diff) > 16 * 1024 * 1024
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: 'Bản sao của {{ $labels.instance }} tụt {{ $value | humanize1024 }}B WAL'
+          description: 'Bản sao chậm hơn CSDL chính quá 16 MB WAL trong 30 s.'
+      - alert: ThanhPhanMat
+        expr: up{job=~"gateway|pg-router|postgres|redis|rabbitmq"} == 0 or pg_up == 0 or redis_up == 0
+        for: 15s
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.job }} {{ $labels.instance }} không trả lời'
+          description: 'Prometheus không thu được số liệu từ {{ $labels.instance }} trong 15 s.'
+      - alert: LoiMayChu
+        expr: sum by (node) (rate(http_requests_total{status=~"5..",status!="503"}[1m])) > 1
+        for: 20s
+        labels: { severity: warning }
+        annotations:
+          summary: 'Gateway {{ $labels.node }} trả {{ $value | printf "%.1f" }} lỗi 5xx/giây (không tính 503 cắt tải)'
+          description: '500/502/504 nghĩa là lỗi thật hoặc quá hạn chót, khác với 503 có chủ đích.'

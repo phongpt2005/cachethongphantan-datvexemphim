@@ -165,6 +165,9 @@ export class ReconcileService implements OnModuleInit, OnModuleDestroy {
       const releasable = booked.filter((s) => !owned.has(s.seatId));
       if (owned.size) report.orphansKept += owned.size;
       if (!releasable.length) continue;
+      // Đường đặt thẳng (không có đơn giữ chỗ): phải thắng hàng rào "aborted" trước khi nhả, để một lần gửi lại cùng mã
+      // đang ghi vé đúng lúc này không thể ghi vé vào ghế vừa bị nhả. Đường giữ chỗ được rào bằng trạng thái đơn.
+      if (!holds.has(ref) && (await this.booking.abortRequest(ref).catch(() => '')) !== 'aborted') continue;
       const r = await firstValueFrom(
         this.booking.inventoryGrpc.releaseSeats({ showtimeId: releasable[0].showtimeId, seatIds: releasable.map((s) => s.seatId), bookingRef: ref }).pipe(timeout(3000)),
       );

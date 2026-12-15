@@ -99,7 +99,7 @@ location='${LOCATION}'
 priority=${PRIORITY}
 failover='automatic'
 primary_visibility_consensus=true
-promote_command='/usr/bin/repmgr standby promote -f ${CONF} --log-to-file'
+promote_command='/tmp/promote_guard.sh && /usr/bin/repmgr standby promote -f ${CONF} --log-to-file'
 follow_command='/usr/bin/repmgr standby follow -f ${CONF} --log-to-file --upstream-node-id=%n'
 monitor_interval_secs=2
 reconnect_attempts=3
@@ -111,6 +111,45 @@ degraded_monitoring_timeout=20
 log_level='INFO'
 EOF
   chown postgres:postgres "$CONF"
+}
+
+# CHỐT CHẶN THĂNG CẤP (repmgrd gọi trước "standby promote"). Commit đồng bộ có bảo vệ hạ về BẤT ĐỒNG BỘ khi bản sao
+# vắng mặt >= SYNC_DEGRADE_S giây mà Primary vẫn thấy trọng tài. Từ lúc đó Primary ghi những thứ bản sao KHÔNG có ->
+# nếu sau đó Primary mất và bản sao này lên thay, mọi lần ghi kể từ lúc hạ cấp biến mất (gặp thật: bản sao hỏng sau
+# failback không nhận WAL suốt 2 phút, rồi cô lập máy 1 -> bản sao hỏng được bầu -> 132 ghế đã bán trở lại "trống").
+# Quy tắc: bản sao chỉ được tự thăng cấp nếu nó còn nhận WAL tới lúc mất liên lạc với Primary (lệch < SYNC_DEGRADE_S
+# giây) -> Primary không thể đã hạ về bất đồng bộ mà thiếu nó. Ngược lại: thà cụm tạm chưa ghi được (chờ máy kia quay
+# lại / người vận hành quyết) còn hơn bán lại ghế đã bán. Ghi đè có chủ đích: touch /tmp/allow_unsafe_promote.
+write_promote_guard() {
+  cat > /tmp/promote_guard.sh <<GUARD_EOF
+#!/bin/bash
+[ -f /tmp/allow_unsafe_promote ] && { echo "cho phép thăng cấp (ghi đè thủ công)" > /tmp/promote_note; exit 0; }
+ls=\$(cat /tmp/last_streaming 2>/dev/null || echo 0)
+ps=\$(cat /tmp/last_primary_seen 2>/dev/null || echo 0)
+if [ "\$ls" = 0 ] || [ \$((ps - ls)) -ge ${SYNC_DEGRADE_S:-6} ]; then
+  echo "TỪ CHỐI tự thăng cấp: lần cuối nhận WAL \$([ "\$ls" = 0 ] && echo 'chưa từng (từ lúc khởi động)' || date -d @\$ls +%T), Primary còn sống tới \$([ "\$ps" = 0 ] && echo '?' || date -d @\$ps +%T) -> Primary có thể đã ghi bất đồng bộ những gì bản sao này không có" > /tmp/promote_note
+  exit 1
+fi
+echo "cho phép thăng cấp: nhận WAL tới \$(date -d @\$ls +%T), mất Primary lúc \$(date -d @\$ps +%T)" > /tmp/promote_note
+exit 0
+GUARD_EOF
+  chmod 755 /tmp/promote_guard.sh
+  rm -f /tmp/last_streaming /tmp/last_primary_seen /tmp/promote_note
+}
+
+# Bản sao ghi lại mỗi giây: lần cuối còn nhận WAL (báo về trong 5 s, cùng ngưỡng với sync_guard) và lần cuối còn
+# liên lạc được Primary. Hai mốc này là căn cứ của chốt chặn thăng cấp ở trên.
+standby_sync_track() {
+  local n=0
+  while sleep 1; do
+    [ -f /tmp/promote_note ] && { log "chốt chặn thăng cấp: $(cat /tmp/promote_note)"; rm -f /tmp/promote_note; }
+    [ "$(psql -h 127.0.0.1 -U postgres -tAc 'select pg_is_in_recovery()' 2>/dev/null)" = "t" ] || continue
+    if [ "$(psql -h 127.0.0.1 -U postgres -tAc "select count(*) from pg_stat_wal_receiver where status = 'streaming' and now() - last_msg_receipt_time < interval '5 seconds'" 2>/dev/null)" = "1" ]; then
+      date +%s > /tmp/last_streaming; date +%s > /tmp/last_primary_seen
+    elif [ $((n++ % 2)) = 0 ] && find_peer_primary > /dev/null; then
+      date +%s > /tmp/last_primary_seen
+    fi
+  done
 }
 
 # Script initdb: tạo user/db cho repmgr (chỉ chạy khi thư mục dữ liệu còn trống)
@@ -179,6 +218,10 @@ rejoin_as_standby() {
   log "ĐÃ CÓ PRIMARY MỚI tại $src -> không được làm Primary nữa (fencing). Tua lại bằng pg_rewind..."
   # Đảm bảo thư mục dữ liệu ở trạng thái tắt sạch (cần cho pg_rewind nếu container bị kill)
   as_pg "$BIN/postgres" --single -D "$PGDATA" -c shared_preload_libraries= -c wal_log_hints=on -c wal_keep_size=256MB postgres < /dev/null > /dev/null 2>&1 || true
+  # Primary vừa thăng cấp chỉ ghi timeline mới vào pg_control ở checkpoint kế tiếp. pg_rewind đọc pg_control của
+  # nguồn -> thiếu CHECKPOINT nó báo "same timeline, no rewind required" và để lại bản sao lệch nhánh, không bao giờ
+  # nhận được WAL (gặp thật sau failback: "requested starting point … is not in this server's history").
+  psql "$(peer_conninfo "$src")" -qc 'CHECKPOINT' >/dev/null 2>&1 || true
   if ! as_pg "$BIN/pg_rewind" -D "$PGDATA" -R --source-server="$(peer_conninfo "$src")"; then
     log "pg_rewind thất bại -> sao chép lại toàn bộ"
     clone_from "$src"
@@ -235,8 +278,15 @@ standby_gap_watch() {
     idle=$((idle + 1))
     [ "$idle" -ge 4 ] || continue
     primary=$(find_peer_primary) || continue
-    if wal_gap "$primary"; then
-      log "STANDBY không nhận được WAL $((idle * 15)) s và Primary $primary đã xoá đoạn WAL cần thiết -> sao chép lại toàn bộ"
+    local why="" mine theirs
+    if wal_gap "$primary"; then why="Primary $primary đã xoá đoạn WAL cần thiết"
+    else
+      # Lệch nhánh: bản sao còn ở timeline cũ trong khi Primary đã sang timeline mới và không gửi WAL được cho nó
+      mine=$(my_timeline); theirs=$(psql "$(peer_conninfo "$primary")" -tAc "select tl from ($TL_SQL) t(tl)" 2>/dev/null || true)
+      [ -n "$mine" ] && [ -n "$theirs" ] && [ "$theirs" -gt "$mine" ] && why="lệch nhánh (mình timeline $mine, Primary $primary timeline $theirs)"
+    fi
+    if [ -n "$why" ]; then
+      log "STANDBY không nhận được WAL $((idle * 15)) s và $why -> sao chép lại toàn bộ"
       touch "$PGDATA/.reclone"
       kill -INT "$PG_PID" 2>/dev/null || true
       return
@@ -345,6 +395,7 @@ trap shutdown TERM INT
 
 mkdir -p "$PGDATA" && chown postgres:postgres "$PGDATA" && chmod 700 "$PGDATA"
 write_repmgr_conf
+write_promote_guard
 
 if [ "$NODE_ROLE" = "witness" ]; then
   start_postgres
@@ -375,6 +426,8 @@ else
   # Luôn khởi động ở chế độ bất đồng bộ: postgresql.auto.conf được chép theo khi clone / pg_rewind, mà một Primary
   # vừa thăng cấp còn để "ANY 1" trong khi chưa có bản sao nào sẽ treo mọi lệnh ghi. sync_guard bật lại khi đủ điều kiện.
   sed -i '/^synchronous_standby_names/d' "$PGDATA/postgresql.auto.conf" 2>/dev/null || true
+  # failback đặt Primary cũ ở chế độ chỉ đọc trong lúc chuyển giao; khởi động lại thì bỏ (vai trò do cụm quyết định)
+  sed -i '/^default_transaction_read_only/d' "$PGDATA/postgresql.auto.conf" 2>/dev/null || true
   start_postgres
   if [ "$(psql -h 127.0.0.1 -U postgres -tAc 'select pg_is_in_recovery()')" = "t" ]; then
     log "đang chạy vai trò STANDBY (chỉ đọc, nhận WAL streaming)"
@@ -397,6 +450,7 @@ REPMGRD_PID=$!
 [ "$NODE_ROLE" = "data" ] && fencing_watchdog &
 [ "$NODE_ROLE" = "data" ] && standby_gap_watch &
 [ "$NODE_ROLE" = "data" ] && sync_guard &
+[ "$NODE_ROLE" = "data" ] && standby_sync_track &
 
 wait -n "$PG_PID" "$REPMGRD_PID"
 code=$?

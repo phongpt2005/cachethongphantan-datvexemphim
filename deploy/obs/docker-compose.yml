@@ -1,10 +1,19 @@
-# Quan sát (bản gọn): Prometheus thu số liệu 2 gateway + 2 pg-router mỗi 2 s, Grafana vẽ sẵn 1 bảng điều khiển.
+# Quan sát (bản gọn): Prometheus thu số liệu mỗi 2 s, Grafana vẽ sẵn 1 bảng điều khiển, Alertmanager gửi cảnh báo.
 # Chạy trên MÁY 2 (máy 3 chỉ là trọng tài, giữ nhẹ). Không nằm trên đường xử lý đơn: tắt đi hệ thống vẫn bán vé bình thường.
-#   node deploy/cluster.mjs obs on   -> sinh danh sách đích (targets/*.json) từ cluster.env rồi dựng
+#   node deploy/cluster.mjs obs on      -> sinh danh sách đích + cấu hình exporter từ cluster.env rồi dựng
 #   node deploy/cluster.mjs obs off
+#   node deploy/cluster.mjs trace on    -> thêm Jaeger (profile "trace") và bật gửi trace ở các dịch vụ — chỉ lúc demo
+#
+# Exporter nối vào CSDL / Redis / RabbitMQ qua mạng Docker dùng chung moviebook-lan (chế độ tập dượt 1 máy).
+# Chạy trên 3 máy thật: thay tên container trong prometheus.yml và targets bằng IP các máy.
 name: moviebook-obs
+x-small: &small
+  restart: unless-stopped
+  networks: [default, moviebook-lan]
+  extra_hosts: ["host.docker.internal:host-gateway"]
 services:
   prometheus:
+    <<: *small
     image: prom/prometheus:v2.51.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -12,15 +21,43 @@ services:
       - --web.enable-lifecycle
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./rules.yml:/etc/prometheus/rules.yml:ro
       - ./targets:/etc/prometheus/targets:ro
       - prom_data:/prometheus
     ports: ["${BIND_IP:-0.0.0.0}:9090:9090"]
-    extra_hosts: ["host.docker.internal:host-gateway"]
-    restart: unless-stopped
     deploy:
       resources:
-        limits: { memory: 256M }
+        limits: { memory: 384M }
+  alertmanager:
+    <<: *small
+    image: prom/alertmanager:v0.27.0
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager]
+    volumes: [./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro]
+    ports: ["${BIND_IP:-0.0.0.0}:9093:9093"]
+    deploy:
+      resources:
+        limits: { memory: 64M }
+  # Một exporter cho cả 4 CSDL (chế độ nhiều đích: Prometheus truyền ?target=), tài khoản riêng "monitor" chỉ có quyền pg_monitor
+  postgres-exporter:
+    <<: *small
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+    command: [--config.file=/etc/pgexp/postgres_exporter.yml]
+    volumes: [./generated/postgres_exporter.yml:/etc/pgexp/postgres_exporter.yml:ro]
+    deploy:
+      resources:
+        limits: { memory: 64M }
+  # Redis chỉ còn là cache: số liệu để thấy tỉ lệ trúng cache, bộ nhớ, và Redis Master chết thì hệ thống vẫn bán vé
+  redis-exporter:
+    <<: *small
+    image: oliver006/redis_exporter:v1.62.0
+    environment:
+      REDIS_ADDR: redis://redis-node1:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    deploy:
+      resources:
+        limits: { memory: 32M }
   grafana:
+    <<: *small
     image: grafana/grafana:10.4.1
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_TOKEN:-admin}
@@ -36,9 +73,23 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["${BIND_IP:-0.0.0.0}:3300:3000"]
     depends_on: [prometheus]
-    restart: unless-stopped
     deploy:
       resources:
         limits: { memory: 256M }
+  # Trace (chỉ lúc demo): Jaeger all-in-one, lưu trong RAM, nhận OTLP/HTTP ở cổng 4318
+  jaeger:
+    <<: *small
+    profiles: [trace]
+    image: jaegertracing/all-in-one:1.57
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "20000"
+    ports: ["${BIND_IP:-0.0.0.0}:16686:16686", "${BIND_IP:-0.0.0.0}:4318:4318"]
+    deploy:
+      resources:
+        limits: { memory: 256M }
+networks:
+  moviebook-lan:
+    external: true
 volumes:
   prom_data:

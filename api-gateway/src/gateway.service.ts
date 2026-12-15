@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit, Inject, HttpException, HttpStatus } from '@nestjs/common';
+import type { Response } from 'express';
 import { ClientGrpc } from '@nestjs/microservices';
 import { Metadata } from '@grpc/grpc-js';
 import { firstValueFrom, Observable, timeout } from 'rxjs';
@@ -27,10 +28,10 @@ interface BookingGrpcService {
   lookupTickets: Rpc<{ email: string; code: string }>;
   listRecent: Rpc<{ limit: number }>;
   resetData: Rpc<any>;
-  queueControl: Rpc<{ op: string; showtimeId?: string; n?: number; active?: boolean }>;
+  queueControl: Rpc<{ op: string; showtimeId?: string; n?: number; active?: boolean; opensAt?: string }>;
 }
 
-export interface QueueView { showtimeId: string; active: boolean; epoch: number; seq: number; nextSeq: number; admittedUpto: number; activeShowtimes?: string[] }
+export interface QueueView { showtimeId: string; active: boolean; epoch: number; seq: number; nextSeq: number; admittedUpto: number; activeShowtimes?: string[]; opensAt?: string }
 
 // Phòng chờ ảo: vé xếp hàng = "suất.epoch.số.hạn.chữ ký" ký HMAC bằng khoá chung của 2 gateway (QUEUE_SECRET, mặc định
 // ADMIN_TOKEN) -> kiểm vé không cần tra CSDL, khách không tự sửa số thứ tự được.
@@ -89,7 +90,7 @@ export class GatewayService implements OnModuleInit {
   onModuleInit() {
     this.inventoryGrpc = this.inventoryClient.getService<InventoryGrpcService>('InventoryService');
     this.bookingGrpc = this.bookingClient.getService<BookingGrpcService>('BookingService');
-    setInterval(() => this.admitTick().catch(() => {}), 1000).unref();
+    setInterval(() => this.queueTick(), 1000).unref();
     console.log(`[API-GATEWAY] [${this.nodeId}] [${this.hostname}] Connected to gRPC services with Circuit Breakers enabled.`);
   }
 
@@ -293,9 +294,9 @@ export class GatewayService implements OnModuleInit {
   private activeQueues = { at: 0, list: [] as string[] };
   readonly queueStats = { admitted: 0, ticks: 0, lastAdmitPerS: 0 };
 
-  private async queueRpc(op: string, showtimeId = '', n = 0, active = false): Promise<QueueView> {
+  private async queueRpc(op: string, showtimeId = '', n = 0, active = false, opensAt = ''): Promise<QueueView> {
     // Cầu dao riêng, không qua ngăn giữ ghế: chính lúc ngăn giữ ghế đầy là lúc khách cần vào hàng / hỏi vị trí
-    return this.bookingCall(() => call(this.bookingGrpc.queueControl({ op, showtimeId, n, active }, meta(), dl())), 'queue') as any;
+    return this.bookingCall(() => call(this.bookingGrpc.queueControl({ op, showtimeId, n, active, opensAt }, meta(), dl())), 'queue') as any;
   }
 
   // Single-flight: 400 yêu cầu cùng lúc hỏi trạng thái một suất -> chỉ MỘT lời gọi tới booking-service
@@ -349,7 +350,51 @@ export class GatewayService implements OnModuleInit {
   private position(v: QueueView, seq: number) {
     const ahead = Math.max(0, seq - v.admittedUpto);
     const rate = Math.max(1, this.queueStats.lastAdmitPerS * 2); // 2 gateway cùng cho vào
-    return { admitted: ahead === 0, ahead, admittedUpto: v.admittedUpto, waiting: Math.max(0, v.nextSeq - v.admittedUpto), etaSeconds: Math.ceil(ahead / rate) };
+    const opensInSeconds = this.opensIn(v);
+    return {
+      // ahead = 0 nghĩa là CSDL đã nâng mốc qua số của mình, mà mốc chỉ tăng sau giờ mở bán -> không cần so đồng hồ
+      admitted: ahead === 0, ahead, admittedUpto: v.admittedUpto, waiting: Math.max(0, v.nextSeq - v.admittedUpto),
+      etaSeconds: opensInSeconds + Math.ceil(ahead / rate), opensAt: v.opensAt || null, opensInSeconds, ...this.seatSummary(v.showtimeId),
+    };
+  }
+
+  // Còn bao nhiêu giây tới giờ mở bán (0 = đã mở / không đặt giờ). Chỉ để hiển thị: CSDL chính mới là nơi quyết định giờ mở.
+  private opensIn(v: QueueView) {
+    const t = v.opensAt ? Date.parse(v.opensAt) : NaN;
+    return Number.isNaN(t) ? 0 : Math.max(0, Math.ceil((t - Date.now()) / 1000));
+  }
+
+  // ---- Hết ghế: báo ngay cho người còn trong hàng, kèm các suất khác của cùng phim còn ghế ----
+  // Đọc danh sách suất (số ghế trống mỗi suất) 3 s/lần cho các suất đang bật phòng chờ — một lời gọi cho cả gateway,
+  // không phải mỗi khách một lời gọi.
+  private seatInfo = new Map<string, { available: number; total: number; movieName: string; alternatives: any[]; at: number }>();
+  private seatInfoAt = 0;
+  private async refreshSeatInfo(list: string[]) {
+    if (!list.length || Date.now() - this.seatInfoAt < 3000) return;
+    this.seatInfoAt = Date.now();
+    const res: any = await this.listShowtimes();
+    if (!res?.success) return;
+    const all: any[] = res.showtimes || [];
+    // Suất đã tắt hàng: bỏ số liệu cũ (bật lại sau này phải đọc mới, không báo "hết ghế" theo lịch cũ)
+    for (const sid of [...this.seatInfo.keys()]) if (!list.includes(sid)) this.seatInfo.delete(sid);
+    for (const sid of list) {
+      const me = all.find((s) => s.id === sid);
+      if (!me) continue;
+      const alternatives = all
+        .filter((s) => s.id !== sid && s.movieName === me.movieName && s.availableSeats > 0 && (!s.startsAt || Date.parse(s.startsAt) > Date.now()))
+        .sort((a, b) => String(a.startsAt).localeCompare(String(b.startsAt)))
+        .slice(0, 3)
+        .map((s) => ({ id: s.id, showTime: s.showTime, startsAt: s.startsAt, room: s.room, availableSeats: s.availableSeats }));
+      this.seatInfo.set(sid, { available: me.availableSeats, total: me.totalSeats, movieName: me.movieName, alternatives, at: Date.now() });
+    }
+  }
+
+  private seatSummary(showtimeId: string) {
+    const i = this.seatInfo.get(showtimeId);
+    // Số liệu cũ quá 10 s (mới bật lại hàng, hoặc inventory không trả lời) -> không kết luận hết ghế
+    if (!i || Date.now() - i.at > 10_000) return { availableSeats: null, soldOut: false, alternatives: [] };
+    // Hết ghế TRỐNG: ghế đang được giữ chưa thanh toán vẫn có thể nhả lại khi hết hạn giữ -> báo kèm, không đuổi khỏi hàng
+    return { availableSeats: i.available, soldOut: i.available === 0, alternatives: i.available === 0 ? i.alternatives : [] };
   }
 
   parseTicket(ticket?: string): { showtimeId: string; epoch: number; seq: number } | null {
@@ -364,11 +409,72 @@ export class GatewayService implements OnModuleInit {
   }
 
   async queuePosition(showtimeId: string, ticket?: string) {
-    const v = await this.queueStatus(showtimeId);
+    return this.positionFor(await this.queueStatus(showtimeId), showtimeId, ticket);
+  }
+
+  private positionFor(v: QueueView, showtimeId: string, ticket?: string) {
     if (!v.active) return { active: false, showtimeId, admitted: true };
     const t = this.parseTicket(ticket);
-    if (!t || t.showtimeId !== showtimeId || t.epoch !== v.epoch) return { active: true, showtimeId, admitted: false, needJoin: true, waiting: Math.max(0, v.nextSeq - v.admittedUpto) };
+    if (!t || t.showtimeId !== showtimeId || t.epoch !== v.epoch) {
+      return { active: true, showtimeId, admitted: false, needJoin: true, waiting: Math.max(0, v.nextSeq - v.admittedUpto), opensAt: v.opensAt || null, opensInSeconds: this.opensIn(v), ...this.seatSummary(showtimeId) };
+    }
     return { active: true, showtimeId, seq: t.seq, ...this.position(v, t.seq) };
+  }
+
+  // ---- Vị trí trong hàng đẩy qua SSE: mỗi giây, sau lượt cho vào, gateway gửi vị trí mới cho từng khách đang chờ ----
+  // Một lời gọi trạng thái cho MỖI suất (dùng chung bộ nhớ đệm + single-flight), không phải mỗi khách một lời gọi như
+  // khi từng trang tự hỏi lại 2 s/lần. Gửi khi vị trí đổi, và ít nhất 10 s/lần (giữ kết nối qua proxy).
+  private queueListeners = new Map<string, Set<{ res: Response; ticket: string; last: string; at: number }>>();
+  private listenerCount = 0;
+  private static readonly MAX_LISTENERS = Number(process.env.SSE_MAX_CLIENTS || 5000);
+
+  queueSubscribe(showtimeId: string, ticket: string, res: Response): boolean {
+    if (this.listenerCount >= GatewayService.MAX_LISTENERS) return false;
+    let set = this.queueListeners.get(showtimeId);
+    if (!set) this.queueListeners.set(showtimeId, (set = new Set()));
+    const l = { res, ticket, last: '', at: 0 };
+    set.add(l);
+    this.listenerCount++;
+    res.on('close', () => {
+      set!.delete(l);
+      this.listenerCount--;
+      if (!set!.size) this.queueListeners.delete(showtimeId);
+    });
+    this.queueStatus(showtimeId).then((v) => this.send(l, this.positionFor(v, showtimeId, ticket))).catch(() => {});
+    return true;
+  }
+
+  private send(l: { res: Response; last: string; at: number }, pos: any) {
+    const data = JSON.stringify({ ...pos, nodeId: this.nodeId });
+    if (data === l.last && Date.now() - l.at < 10_000) return;
+    l.last = data;
+    l.at = Date.now();
+    l.res.write(`event: position\ndata: ${data}\n\n`);
+  }
+
+  private async pushQueueEvents() {
+    for (const [sid, set] of this.queueListeners) {
+      const v = await this.queueStatus(sid, 900).catch(() => null);
+      if (!v) continue; // không hỏi được: trang vẫn giữ vị trí cũ, lần sau gửi tiếp
+      for (const l of set) this.send(l, this.positionFor(v, sid, l.ticket));
+    }
+  }
+
+  get queueListenerCount() {
+    return this.listenerCount;
+  }
+
+  private queueTicking = false;
+  private async queueTick() {
+    if (this.queueTicking) return; // lượt trước còn chạy (CSDL chậm): bỏ lượt này, không chồng lời gọi
+    this.queueTicking = true;
+    try {
+      await this.admitTick().catch(() => {});
+      await this.refreshSeatInfo(this.activeQueues.list).catch(() => {});
+      await this.pushQueueEvents().catch(() => {});
+    } finally {
+      this.queueTicking = false;
+    }
   }
 
   /** Cổng vào trước khi giữ ghế: suất đang bật phòng chờ thì phải có vé xếp hàng hợp lệ đã tới lượt. */
@@ -389,7 +495,10 @@ export class GatewayService implements OnModuleInit {
     if (t.seq > v.admittedUpto) {
       // Có thể mốc vừa tăng: hỏi lại không dùng bộ nhớ đệm trước khi từ chối
       v = await this.queueStatus(showtimeId, 0).catch(() => v);
-      if (t.seq > v.admittedUpto) return { ok: false, reason: 'Chưa tới lượt bạn.', ahead: t.seq - v.admittedUpto };
+      if (t.seq > v.admittedUpto) {
+        const wait = this.opensIn(v);
+        return { ok: false, reason: wait ? `Chưa tới giờ mở bán (còn ${wait} giây).` : 'Chưa tới lượt bạn.', ahead: t.seq - v.admittedUpto };
+      }
     }
     return { ok: true };
   }
@@ -419,8 +528,8 @@ export class GatewayService implements OnModuleInit {
     }
   }
 
-  async queueSet(showtimeId: string, active: boolean) {
-    const v = await this.queueRpc('set', showtimeId, 0, active);
+  async queueSet(showtimeId: string, active: boolean, opensAt = '') {
+    const v = await this.queueRpc('set', showtimeId, 0, active, opensAt);
     this.queueCache.delete(showtimeId);
     const list = this.activeQueues.list.filter((x) => x !== showtimeId);
     this.activeQueues = { at: Date.now(), list: active ? [...list, showtimeId] : list };
@@ -430,7 +539,10 @@ export class GatewayService implements OnModuleInit {
   async queueList() {
     const v = await this.queueRpc('list');
     const states = await Promise.all((v.activeShowtimes || []).map((sid) => this.queueStatus(sid, 0)));
-    return { queues: states.map((q) => ({ showtimeId: q.showtimeId, epoch: q.epoch, joined: q.nextSeq, admittedUpto: q.admittedUpto, waiting: Math.max(0, q.nextSeq - q.admittedUpto) })), admitPerSecondHere: this.queueStats.lastAdmitPerS, nodeId: this.nodeId };
+    return {
+      queues: states.map((q) => ({ showtimeId: q.showtimeId, epoch: q.epoch, joined: q.nextSeq, admittedUpto: q.admittedUpto, waiting: Math.max(0, q.nextSeq - q.admittedUpto), opensAt: q.opensAt || null, opensInSeconds: this.opensIn(q), ...this.seatSummary(q.showtimeId) })),
+      admitPerSecondHere: this.queueStats.lastAdmitPerS, listenersHere: this.listenerCount, nodeId: this.nodeId,
+    };
   }
 
   getCircuitStatus() {

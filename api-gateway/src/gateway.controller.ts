@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, Headers, HttpStatus, HttpCode, HttpException, Res, UseGuards, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Query, Headers, HttpStatus, HttpCode, HttpException, Res, UseGuards, ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
 import { renderHttpMetrics, gauge, counter } from './common/metrics';
 import * as os from 'os';
@@ -43,6 +43,7 @@ export class GatewayController {
       gauge('gateway_circuit_state', '0 = CLOSED, 1 = HALF_OPEN, 2 = OPEN', Object.values(s.circuits).map((c: any) => [`${L},circuit="${c.name}"`, stateNum(c.state)])),
       counter('gateway_queue_admitted_total', 'Số người được phòng chờ cho vào chọn ghế (qua gateway này)', [[L, s.queue.admitted]]),
       gauge('gateway_queue_admit_per_second', 'Tốc độ cho vào hiện tại (theo chỗ trống của ngăn giữ ghế)', [[L, s.queue.lastAdmitPerS]]),
+      gauge('gateway_queue_listeners', 'Số khách đang chờ nhận vị trí qua SSE ở gateway này', [[L, this.gatewayService.queueListenerCount]]),
     ].join('\n') + '\n';
     res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     res.send(body);
@@ -121,6 +122,23 @@ export class GatewayController {
   @HttpCode(HttpStatus.OK)
   async queueJoin(@Param('showtimeId') showtimeId: string) {
     return this.gatewayService.queueJoin(showtimeId);
+  }
+
+  // Vị trí trong hàng đẩy qua Server-Sent Events. Vé xếp hàng đi trong query vì EventSource không gửi header tuỳ ý;
+  // vé chỉ là số thứ tự có chữ ký, không chứa thông tin khách.
+  @Get('queue/:showtimeId/events')
+  queueEvents(@Param('showtimeId') showtimeId: string, @Query('ticket') ticket: string, @Res() res: Response) {
+    if (!/^[\w-]{1,50}$/.test(showtimeId)) {
+      res.status(400).json({ statusCode: 400, message: 'Mã suất không hợp lệ' });
+      return;
+    }
+    res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    res.write('retry: 3000\n\n');
+    if (!this.gatewayService.queueSubscribe(showtimeId, String(ticket || ''), res)) {
+      res.write('event: busy\ndata: {}\n\n'); // quá nhiều kết nối: trang tự quay về hỏi định kỳ
+      res.end();
+    }
   }
 
   @Get('queue/:showtimeId/status')

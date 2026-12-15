@@ -1,0 +1,24 @@
+# Cảnh báo gửi email tới hộp thư Mailpit trên Node 3 (http://localhost:8025) — cùng chỗ khách nhận email vé.
+# Chạy thật: thay smarthost/to bằng máy chủ SMTP của nhóm vận hành (hoặc thêm receiver Slack / Telegram).
+global:
+  smtp_smarthost: host.docker.internal:1025
+  smtp_from: alertmanager@ptit-cinema.local
+  smtp_require_tls: false
+route:
+  receiver: ops-email
+  group_by: [alertname, route]
+  group_wait: 5s          # demo: gửi nhanh; chạy thật nên 30 s để gom các cảnh báo cùng lúc
+  group_interval: 30s
+  repeat_interval: 4h
+receivers:
+  - name: ops-email
+    email_configs:
+      - to: ops@ptit-cinema.local
+        send_resolved: true
+        headers:
+          # Nhóm nhiều cảnh báo khác mô tả thì CommonAnnotations rỗng -> lấy mô tả cảnh báo đầu tiên, kèm số lượng
+          Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} — {{ (index .Alerts 0).Annotations.summary }}{{ if gt (len .Alerts) 1 }} (+{{ len .Alerts }} cảnh báo cùng loại){{ end }}'
+inhibit_rules:
+  # Đã báo "không có CSDL chính" thì không báo thêm từng cầu dao mở vì cùng một nguyên nhân
+  - source_matchers: [alertname = KhongCoCSDLChinh]
+    target_matchers: [alertname = CauDaoMo]

@@ -486,6 +486,22 @@ function renderAlerts(model) {
 
 const exitCode = (model) => ({ healthy: 0, degraded: 1, critical: 2, down: 2 })[model.health];
 
+// Cảnh báo do Prometheus đánh giá (deploy/obs, nếu đang bật): góc nhìn theo THỜI GIAN (vd. "mất CSDL chính > 4 s",
+// "cắt tải liên tục 20 s") bổ sung cho ảnh chụp tức thời ở trên. Không bật obs thì bỏ qua, không báo lỗi.
+async function promAlerts() {
+  const host = REHEARSAL ? '127.0.0.1' : H(ENV.NODE2_IP);
+  const r = await getJson(`http://${host}:9093/api/v2/alerts?active=true&silenced=false&inhibited=false`, 1500);
+  if (!r.ok || !Array.isArray(r.data)) return null;
+  return r.data.map((a) => ({ name: a.labels?.alertname, severity: a.labels?.severity, summary: a.annotations?.summary || '', since: a.startsAt }));
+}
+
+function renderPromAlerts(list) {
+  if (!list) return [];
+  if (!list.length) return ['', c.bold('ALERTMANAGER') + c.gray('  không có cảnh báo nào đang bật')];
+  return ['', c.bold('ALERTMANAGER') + c.gray(`  ${list.length} cảnh báo đang bật (email đã gửi tới Mailpit)`),
+    ...list.map((a) => `  ${a.severity === 'critical' ? c.red('✘') : c.yellow('!')} ${pad(a.name, 18)} ${a.summary}` + c.gray(`  · từ ${clock(new Date(a.since))}`))];
+}
+
 // ---------------------------------------------------------------- lệnh: status / roles
 async function status() {
   let model = buildModel(await probeAll());
@@ -510,7 +526,7 @@ async function status() {
       '  Không thành phần nào trả lời. Docker Desktop đã chạy chưa? Dựng cụm: node deploy/cluster.mjs up all',
       c.gray('  Kiểm tra máy: node deploy/clusterctl.mjs doctor')].join('\n'));
   } else {
-    console.log([...renderHeader(model), ...renderMachines(model), ...renderRoles(model), ...renderAlerts(model), '',
+    console.log([...renderHeader(model), ...renderMachines(model), ...renderRoles(model), ...renderAlerts(model), ...renderPromAlerts(await promAlerts()), '',
       c.gray('  Theo dõi liên tục: node deploy/clusterctl.mjs watch · lịch sử failover: events · kiểm tra máy: doctor')].join('\n'));
   }
   process.exit(exitCode(model));

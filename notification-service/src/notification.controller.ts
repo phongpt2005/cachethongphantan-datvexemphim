@@ -5,6 +5,11 @@ import * as QRCode from 'qrcode';
 import { Pool } from 'pg';
 import * as amqp from 'amqp-connection-manager';
 import type { ConfirmChannel } from 'amqplib';
+import { trace, propagation, context as otelContext, ROOT_CONTEXT, SpanKind, SpanStatusCode } from '@opentelemetry/api';
+
+// Span "gửi email" gắn vào ĐÚNG trace của yêu cầu đặt vé (traceparent đi kèm sự kiện outbox), không phải trace của
+// lượt relay — xem cả đường từ khách bấm thanh toán tới lúc email rời máy trong một trace Jaeger.
+const tracer = trace.getTracer('notification-service');
 
 // Outbox gửi "ít nhất một lần" -> có thể nhận trùng một sự kiện.
 // Chống gửi email 2 lần: quyền gửi ghi trong bảng email_deliveries của booking_db (dùng chung 2 máy, nhân bản đồng
@@ -97,8 +102,47 @@ export class NotificationController implements OnModuleDestroy {
     this.dbDown = !ok;
   }
 
+  // Dấu "đã gửi" chưa ghi được vào CSDL (CSDL đang chuyển đổi lúc gửi xong). Chỉ nhớ trong bộ nhớ thì máy KIA không
+  // biết -> nếu outbox giao lại sự kiện (gặp thật ở bài cô lập máy 1: 9 email đã gửi nhưng không có dòng nào), máy kia
+  // gửi trùng. Giữ lại và ghi bù mỗi 3 s tới khi được.
+  private pendingMarks = new Set<string>();
+  private markTimer = setInterval(() => this.flushMarks(), 3000).unref();
+  private async flushMarks() {
+    if (!this.db || !this.pendingMarks.size) return;
+    for (const key of [...this.pendingMarks]) {
+      try {
+        await this.writeMark(key);
+        this.pendingMarks.delete(key);
+      } catch {
+        return; // CSDL vẫn chưa trả lời: lượt sau thử tiếp
+      }
+    }
+    this.logger.log('Đã ghi bù dấu "đã gửi" cho các email gửi lúc CSDL chuyển đổi');
+  }
+  private writeMark(key: string) {
+    return this.db!.query(
+      `INSERT INTO email_deliveries (delivery_key, status, node, sent_at) VALUES ($1, 'sent', $2, now())
+       ON CONFLICT (delivery_key) DO UPDATE SET status = 'sent', node = EXCLUDED.node, sent_at = now()`,
+      [key, NODE_ID],
+    );
+  }
+
   @EventPattern('booking.confirmed')
   async handleBookingConfirmed(@Payload() data: any, @Ctx() context: RmqContext) {
+    const parent = data?.traceparent ? propagation.extract(ROOT_CONTEXT, { traceparent: data.traceparent }) : otelContext.active();
+    return tracer.startActiveSpan('email vé (booking.confirmed)', { kind: SpanKind.CONSUMER, attributes: { 'booking.request_id': String(data?.requestId || '') } }, parent, async (span) => {
+      try {
+        return await this.handleConfirmed(data, context);
+      } catch (e) {
+        span.setStatus({ code: SpanStatusCode.ERROR, message: String(e?.message || e) });
+        throw e;
+      } finally {
+        span.end();
+      }
+    });
+  }
+
+  private async handleConfirmed(data: any, context: RmqContext) {
     const channel = context.getChannelRef();
     const msg = context.getMessage();
     const key = data?.requestId || data?.bookingId;
@@ -220,13 +264,11 @@ export class NotificationController implements OnModuleDestroy {
     if (!key) return;
     this.seen.add(key);
     if (this.seen.size > SEEN_LIMIT) this.seen.delete(this.seen.values().next().value);
-    this.db
-      ?.query(
-        `INSERT INTO email_deliveries (delivery_key, status, node, sent_at) VALUES ($1, 'sent', $2, now())
-         ON CONFLICT (delivery_key) DO UPDATE SET status = 'sent', node = EXCLUDED.node, sent_at = now()`,
-        [key, NODE_ID],
-      )
-      .catch((e) => this.dbState(false, e));
+    if (!this.db) return;
+    this.writeMark(key).catch((e) => {
+      this.dbState(false, e);
+      this.pendingMarks.add(key);
+    });
   }
 
   private async send(d: any, tickets: Ticket[]) {

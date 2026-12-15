@@ -61,8 +61,8 @@ server {
         add_header X-Upstream $upstream_addr always;
     }
 
-    # Luồng SSE cập nhật sơ đồ ghế: không gom đệm, giữ kết nối tới 1 giờ (trình duyệt tự nối lại)
-    location ~ ^/showtimes/[^/]+/events$ {
+    # Luồng SSE (sơ đồ ghế vừa đổi, vị trí trong phòng chờ): không gom đệm, giữ kết nối tới 1 giờ (trình duyệt tự nối lại)
+    location ~ ^/(showtimes|queue)/[^/]+/events$ {
         proxy_pass http://gateway_read;
         proxy_http_version 1.1;
         proxy_set_header Connection "";

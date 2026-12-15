@@ -1,0 +1,7 @@
+# Kiểm đổi proto có phá tương thích không (node deploy/test/proto-check.mjs).
+# WIRE_JSON: cấm đổi số thứ tự / kiểu trường VÀ tên trường. Code JS (proto-loader) đọc trường theo TÊN, nên đổi tên
+# cũng làm bản dịch vụ cũ đang chạy song song lúc nâng cấp đọc sai — chặt hơn mức WIRE thuần.
+version: v1
+breaking:
+  use:
+    - WIRE_JSON

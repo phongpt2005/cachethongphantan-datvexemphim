@@ -145,6 +145,8 @@
   .paymethods label { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 14.5px; margin: 6px 0; cursor: pointer; }
   .paymethods input { width: auto; accent-color: var(--red); }
   .hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  .notice { font-size: 14px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
+  .notice.warn { border-color: var(--warn); }
   .msg { margin-top: 12px; font-size: 14px; border-radius: 9px; padding: 9px 12px; display: none; }
   .msg.show { display: block; }
   .msg.err { background: #3a1517; color: #ffc2c4; }
@@ -500,33 +502,98 @@ async function waitTurn(id) {
   const me = { id };
   me.promise = (async () => {
     let shown = false;
-    for (let i = 0; cur?.id === id; i++) {
-      const r = await api(`/queue/${encodeURIComponent(id)}/status`, { headers: { 'X-Queue-Ticket': queueTicket(id) } });
-      const q = r.data || {};
-      if (r.status !== 200 || !q.active || q.admitted) break; // không có hàng / đã tới lượt / không hỏi được -> để luồng giữ ghế tự quyết
-      if (q.needJoin) {
-        const j = await api(`/queue/${encodeURIComponent(id)}/join`, { method: 'POST' });
-        if (j.data?.ticket) try { sessionStorage.setItem(queueKey(id), j.data.ticket); } catch {}
-        if (!j.data?.active) break;
-        if (j.data.admitted) break;
-        q.ahead = j.data.ahead; q.etaSeconds = j.data.etaSeconds; q.seq = j.data.seq;
+    const feed = queueFeed(id);
+    try {
+      let q = await feed.poll();
+      while (cur?.id === id) {
+        if (!q || q.error || !q.active || q.admitted) break; // không có hàng / đã tới lượt / không hỏi được -> để luồng giữ ghế tự quyết
+        if (q.needJoin) {
+          const j = await api(`/queue/${encodeURIComponent(id)}/join`, { method: 'POST' });
+          if (j.data?.ticket) try { sessionStorage.setItem(queueKey(id), j.data.ticket); } catch {}
+          if (!j.data?.active || j.data.admitted) break;
+          q = j.data;
+          feed.open(); // nối lại luồng SSE với vé mới
+        }
+        if (!shown) { openModal(queueHtml(q)); shown = true; }
+        else if ($('modal').classList.contains('show') && $('modalBox').querySelector('[data-queue]')) $('modalBox').innerHTML = queueHtml(q); // không cướp focus
+        q = await feed.next();
       }
-      const body = `
-        <h2 id="modalTitle">Đang xếp hàng mua vé</h2>
-        <p class="muted" style="margin-top:-6px">Suất này đang mở bán và rất đông khách. Bạn đã có chỗ trong hàng — giữ trang này mở, đến lượt sẽ tự vào chọn ghế.</p>
-        <div class="countdown" role="status" aria-live="polite">Trước bạn còn <b>${Number(q.ahead || 0).toLocaleString('vi-VN')}</b> người</div>
-        <p class="muted">Số thứ tự của bạn: <b>${esc(q.seq ?? '')}</b>${q.etaSeconds ? ` · ước tính khoảng ${Math.max(1, Math.round(q.etaSeconds / 60 * 10) / 10)} phút` : ''}</p>
-        <div class="hint">Hệ thống cho người vào theo đúng thứ tự, nhanh hay chậm tuỳ sức chịu tải đang đo được. Tải lại trang vẫn giữ nguyên chỗ trong hàng.</div>`;
-      if (!shown || $('modal').classList.contains('show')) { openModal(body); shown = true; }
-      await sleepMs(2000 + Math.random() * 500);
+    } finally {
+      feed.close();
     }
-    if (shown && $('modal').classList.contains('show') && !checkout) {
+    if (shown && cur?.id === id && $('modal').classList.contains('show') && $('modalBox').querySelector('[data-queue]')) {
       closeModal();
       toast('Đến lượt bạn — mời chọn ghế');
     }
   })().finally(() => { if (waiting === me) waiting = null; });
   waiting = me;
   return me.promise;
+}
+
+// Nguồn vị trí trong hàng: luồng SSE do máy chủ đẩy (mỗi khi hàng dịch chuyển); mất luồng thì tự hỏi lại 2 s/lần
+function queueFeed(id) {
+  const f = { es: null, ok: false, latest: null, waiters: [] };
+  const statusUrl = () => `/queue/${encodeURIComponent(id)}/status`;
+  f.poll = async () => {
+    const r = await api(statusUrl(), { headers: { 'X-Queue-Ticket': queueTicket(id) } });
+    return r.status === 200 ? r.data : { error: r.status };
+  };
+  f.open = () => {
+    if (!('EventSource' in window)) return;
+    f.close();
+    f.ok = false;
+    f.es = new EventSource(`/queue/${encodeURIComponent(id)}/events?ticket=${encodeURIComponent(queueTicket(id))}`);
+    f.es.addEventListener('position', (e) => {
+      f.ok = true;
+      let d; try { d = JSON.parse(e.data); } catch { return; }
+      const w = f.waiters.shift();
+      w ? w(d) : (f.latest = d);
+    });
+    f.es.addEventListener('busy', () => f.close());
+    f.es.onerror = () => { f.ok = false; };
+  };
+  f.close = () => { f.es?.close(); f.es = null; };
+  f.next = async () => {
+    if (f.latest) { const d = f.latest; f.latest = null; return d; }
+    if (f.es && f.es.readyState !== EventSource.CLOSED) {
+      // Chờ sự kiện kế tiếp; luồng im quá lâu (proxy cắt, máy chủ bận) thì hỏi trực tiếp một lần
+      const d = await new Promise((res) => {
+        f.waiters.push(res);
+        setTimeout(() => { const i = f.waiters.indexOf(res); if (i >= 0) { f.waiters.splice(i, 1); res(null); } }, f.ok ? 12000 : 3000);
+      });
+      if (d) return d;
+    } else await sleepMs(2000 + Math.random() * 500);
+    return f.poll();
+  };
+  f.open();
+  return f;
+}
+
+const clockTime = (iso) => new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+function queueHtml(q) {
+  const ahead = Number(q.ahead || 0);
+  const before = q.opensInSeconds > 0;
+  const head = before
+    ? `<div class="countdown" role="timer" aria-live="off">Mở bán lúc ${esc(clockTime(q.opensAt))} · còn <b>${mmss(q.opensInSeconds)}</b></div>`
+    : `<div class="countdown" role="status" aria-live="polite">Trước bạn còn <b>${ahead.toLocaleString('vi-VN')}</b> người</div>`;
+  const soldOut = q.soldOut ? `
+    <div class="notice warn" role="alert" style="margin:10px 0">
+      <b>Suất này đã hết ghế trống.</b> Ghế đang được người khác giữ mà chưa thanh toán sẽ được nhả lại khi hết hạn giữ, nên bạn vẫn có thể chờ tiếp.
+      ${q.alternatives?.length ? `<div style="margin-top:8px">Hoặc chọn suất khác của phim này:</div>
+        <div class="times" style="margin-top:6px">${q.alternatives.map((a) => `<a class="time" href="#/suat/${encodeURIComponent(a.id)}"><b>${esc(a.showTime)} · ${esc(shortDate(a.startsAt))}</b><small class="left">Còn ${a.availableSeats} ghế</small></a>`).join('')}</div>` : '<div style="margin-top:6px">Phim này không còn suất nào khác còn ghế.</div>'}
+    </div>` : '';
+  return `<div data-queue>
+    <h2 id="modalTitle">${before ? 'Chờ giờ mở bán' : 'Đang xếp hàng mua vé'}</h2>
+    <p class="muted" style="margin-top:-6px">${before
+      ? 'Bạn đã có số thứ tự. Đến giờ mở bán, hệ thống cho người vào chọn ghế theo đúng thứ tự đến — giữ trang này mở.'
+      : 'Suất này đang mở bán và rất đông khách. Bạn đã có chỗ trong hàng — giữ trang này mở, đến lượt sẽ tự vào chọn ghế.'}</p>
+    ${head}
+    <p class="muted">Số thứ tự của bạn: <b>${esc(q.seq ?? '')}</b>${!before && q.etaSeconds ? ` · ước tính khoảng ${Math.max(1, Math.round(q.etaSeconds / 60 * 10) / 10)} phút` : ''}${q.availableSeats != null && !q.soldOut ? ` · suất còn ${q.availableSeats} ghế trống` : ''}</p>
+    ${soldOut}
+    <div class="hint">Vị trí được máy chủ cập nhật trực tiếp${q.nodeId ? ` (máy ${esc(String(q.nodeId).replace('node', ''))})` : ''}. Tải lại trang vẫn giữ nguyên chỗ trong hàng.</div>
+  </div>`;
 }
 
 // Cập nhật trực tiếp bằng Server-Sent Events: server báo "ghế đã đổi" thì mới tải lại sơ đồ.

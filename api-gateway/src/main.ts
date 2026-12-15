@@ -1,3 +1,4 @@
+import './tracing'; // phải đứng đầu: gắn trace vào http/gRPC/pg trước khi các module đó được nạp
 import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';

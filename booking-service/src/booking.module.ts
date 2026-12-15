@@ -13,6 +13,8 @@ import { ReconcileService } from './reconcile.service';
 import { Baseline1765700000000 } from './migrations/1765700000000-Baseline';
 import { EmailDeliveries1765700000001 } from './migrations/1765700000001-EmailDeliveries';
 import { WaitingRoom1765700000002 } from './migrations/1765700000002-WaitingRoom';
+import { QueueOpensAt1765700000003 } from './migrations/1765700000003-QueueOpensAt';
+import { RequestFences1765700000004 } from './migrations/1765700000004-RequestFences';
 import { QueueService } from './queue.service';
 
 // Resolve proto path
@@ -39,7 +41,7 @@ if (!protoPath) {
       entities: [Booking, OutboxEvent, Hold, ReconcileRun],
       // Schema do migration quản lý (src/migrations), không tự sửa bảng lúc khởi động
       synchronize: false,
-      migrations: [Baseline1765700000000, EmailDeliveries1765700000001, WaitingRoom1765700000002],
+      migrations: [Baseline1765700000000, EmailDeliveries1765700000001, WaitingRoom1765700000002, QueueOpensAt1765700000003, RequestFences1765700000004],
       migrationsRun: true,
       migrationsTransactionMode: 'each',
     }),

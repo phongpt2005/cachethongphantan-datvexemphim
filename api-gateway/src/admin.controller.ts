@@ -46,8 +46,10 @@ export class AdminController {
   }
 
   @Post('queue/:showtimeId')
-  queueSet(@Param('showtimeId') showtimeId: string, @Body() body: { active?: boolean }) {
-    return this.gatewayService.queueSet(showtimeId, body?.active !== false);
+  queueSet(@Param('showtimeId') showtimeId: string, @Body() body: { active?: boolean; opensAt?: string; opensInSeconds?: number }) {
+    // Giờ mở bán: opensAt (ISO 8601) hoặc opensInSeconds (tính từ bây giờ); bỏ trống = mở bán ngay
+    const opensAt = body?.opensAt || (Number(body?.opensInSeconds) > 0 ? new Date(Date.now() + Number(body.opensInSeconds) * 1000).toISOString() : '');
+    return this.gatewayService.queueSet(showtimeId, body?.active !== false, opensAt);
   }
 
   @Get('audit')

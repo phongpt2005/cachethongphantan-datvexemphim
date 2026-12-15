@@ -64,7 +64,7 @@ Xếp A và B cạnh nhau; D để ở màn hình thứ hai, hoặc chuyển tab
 
 ---
 
-## 3. Kịch bản (~22 phút, thêm ~6 phút nếu chạy phần 9–10)
+## 3. Kịch bản (~22 phút, thêm ~10 phút nếu chạy phần 9–11)
 
 Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy → nói 1–2 câu**. Phần "Nói" chỉ là gợi ý ý chính, đừng đọc thuộc lòng.
 
@@ -185,6 +185,8 @@ Ba thẻ cuối trang quản trị D, mục **Thí nghiệm**. Mỗi nút chạy
 **Làm:** `node deploy/cluster.mjs queue on <mã suất>` (mã suất lấy ở thanh địa chỉ khi mở suất trên website). Mở suất đó ở 2 tab ẩn danh.
 **Chỉ:** website hiện *Đang xếp hàng mua vé — trước bạn còn N người*, vài giây sau tự đóng và mời chọn ghế. Chạy `node deploy/cluster.mjs queue`: số người vào hàng, mốc đã cho vào, tốc độ cho vào mỗi giây.
 **Làm tiếp:** `node deploy/test/verify.mjs queue`: không vé → 428, vé tự chế → 428, vé ký ở máy 1 được máy 2 công nhận, tới lượt thì giữ ghế 201.
+**Biến thể có giờ mở bán:** `node deploy/cluster.mjs queue on <mã suất> --in=60` (hoặc `--at=20:00`). Website hiện *Chờ giờ mở bán* với đồng hồ đếm ngược; vị trí trong hàng được **đẩy** qua SSE mỗi giây, không cần tải lại trang. Bấm giữ ghế trước giờ → *Chưa tới giờ mở bán (còn N giây)*. Đúng giờ cả hai gateway cùng mở, vì giờ được so bằng đồng hồ CSDL chính chứ không phải đồng hồ từng máy. `node deploy/test/verify.mjs opening` chạy tự động cả đoạn này.
+**Suất hết ghế:** bật hàng cho một suất đã hết ghế trống (`queue` liệt kê suất nào *HẾT GHẾ TRỐNG*) → người trong hàng thấy ngay khung vàng *Suất này đã hết ghế trống* kèm tối đa 3 suất khác của cùng phim còn ghế, bấm là sang. Họ không phải chờ hết hàng rồi mới biết.
 **Nói:** thay vì để 10 000 người cùng bấm rồi phần lớn nhận 503 ngẫu nhiên, khách vào hàng theo thứ tự đến. Mỗi giây gateway cho vào đúng **số chỗ trống của ngăn giữ ghế** mà bộ giới hạn tự thích nghi đang đo được: hệ thống chậm thì cho vào chậm, nhanh thì cho vào nhanh. Số thứ tự nằm trong CSDL (nhân bản đồng bộ) nên failover không làm mất chỗ trong hàng. Tắt: `queue off <mã suất>`.
 
 ### Phần 10 — Quan sát và khôi phục từ sao lưu (3 phút, bổ sung)
@@ -197,6 +199,13 @@ node deploy/cluster.mjs restore-drill booking
 ```
 **Chỉ:** bản khôi phục có **cùng số vé** với cụm đang chạy, kèm thời gian khôi phục đo được.
 **Nói:** nhân bản đồng bộ chống mất máy, không chống *lỗi người* (lỡ xoá bảng): lỗi đó nhân bản sang máy 2 ngay lập tức. Sao lưu + WAL liên tục cho phép quay về *trước* lúc lỡ tay (`--to="<thời điểm>"`). Bản sao lưu chưa từng khôi phục thử thì coi như chưa có, nên diễn tập là một lệnh.
+
+### Phần 11 — Cảnh báo, trace và đo sức chịu (4 phút, bổ sung)
+**Chuẩn bị:** `obs on` (đã có từ phần 9) và `node deploy/cluster.mjs trace on` trước giờ demo (khởi động lại lần lượt từng máy, ~25 s, không mất yêu cầu nào). Mở sẵn Mailpit `http://localhost:8025`, Alertmanager `http://localhost:9093`, Jaeger `http://localhost:16686`.
+**Cảnh báo:** chạy lại phần 6 hoặc 7. Sau vài giây Mailpit nhận email *[FIRING] KhongCoCSDLChinh* hoặc *MayBiCoLap*; khi cụm hồi phục có thêm email *[RESOLVED]*. `node deploy/clusterctl.mjs status` cũng có mục ALERTMANAGER. **Nói:** cảnh báo đi theo triệu chứng khách thấy (không còn nơi ghi, mất quorum, 5xx thật) chứ không theo CPU. Cầu dao mở *do* mất CSDL chính bị nén lại để không nhận 2 email cho một sự cố.
+**Trace:** mua 1 vé trên website, trên Jaeger chọn service *api-gateway* → *Find Traces* → mở trace `POST /holds/:id/confirm`. **Chỉ:** một trace đi qua gateway → booking → inventory → câu lệnh Postgres → RabbitMQ → **notification gửi email**, ở 2 máy (thẻ `service.instance.id`). **Nói:** email được gửi bất đồng bộ qua outbox (ở lượt relay khác, có khi ở máy khác) mà vẫn nằm chung trace, vì ngữ cảnh trace được ghi vào sự kiện outbox. Xong thì `trace off`.
+**Đo sức chịu:** `node deploy/cluster.mjs load` (~2,5 phút). **Chỉ:** bảng mỗi bậc tải: tỉ lệ 201/409/503, p50/p95, và dòng kết luận *sức chịu ≈ X lượt/giây*. Trên Grafana thấy giới hạn tự thích nghi của bulkhead đi xuống khi độ trễ tăng, và 503 (cắt tải có chủ đích) xuất hiện **thay cho** 504.
+**Đổi proto an toàn:** `node deploy/test/proto-check.mjs --demo`. buf bắt được 3 thay đổi phá tương thích (đổi số trường, đổi kiểu). **Nói:** nâng cấp từng máy một thì luôn có lúc bản cũ gọi bản mới; lệnh này chặn những thay đổi làm việc đó vỡ.
 
 ### Kết thúc (1 phút)
 Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đầy đủ email. Tóm tắt bằng lời: mọi sự cố vừa rồi, khách chỉ thấy vài chục giây chờ và không mất vé hay email nào.
@@ -217,6 +226,15 @@ Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đ�
 | Sao lưu đầy đủ (`backup`) | ~10 s mỗi CSDL · 37 MB nén còn 7,3 MB |
 | Khôi phục thử (`restore-drill`) | 11–14 s · khớp 207/207 vé, 585/585 ghế, WAL đi qua 3 timeline (failover + failback) |
 | Khôi phục về thời điểm (`--to`) | 18 s · đúng 70 vé tạo trước mốc đó |
+| Chaos: inventory máy 1 chậm 2 s (netem, 30 s) | **trước khi sửa: 1 ghế bị bán 2 lần** (lệnh nhả ghế bù trừ tới muộn); sau khi sửa: 129 vé, 0 mất, 0 trùng, email 129/129 |
+| Chaos: tắt RabbitMQ nút 1 trong 30 s | 123 vé, 0 mất, 0 trùng, email 123/123 (đúng một lần) |
+| Chaos: booking máy 1 chậm 300 ms + mất 10% gói (lỗi xám) | 100 vé, 0 mất, 0 trùng, 22 lần 504 (hết hạn chót — LB cố ý không chuyển máy) |
+| Chaos: truy vấn 20 s trên bản sao + UPDATE/VACUUM dồn dập ở CSDL chính | truy vấn không bị huỷ (0 xung đột), bản sao trễ 2 s, 0 mất, 0 trùng |
+| Chaos: bản sao booking khởi động lỗi 2 lần liên tiếp | tự sao chép lại toàn bộ, nhận WAL lại sau 16 s, 1082 = 1082 dòng; vẫn bán 28 vé trong lúc đó, 0 mất |
+| Cắt mạng máy 1 dưới tải (lần đo 15/12, sau mọi bản sửa) | 135 vé báo 201, mất 0, trùng 0, email 135/135/135; Mailpit nhận *[FIRING] MayBiCoLap* + *KhongCoCSDLChinh* sau ~9 s và *[RESOLVED]* sau 31 s |
+| Chốt chặn thăng cấp (bản sao hỏng 20 s, rồi giết CSDL chính) | bản sao **từ chối** lên thay (lệch 23 s); bật lại CSDL chính: đủ 1565/1565 vé |
+| Sức chịu giữ ghế (k6, 2 gateway, 20 s mỗi bậc) | 10/s: 100% giữ được, p95 117 ms · 20/s: 97,5%, p95 0,9 s, 1,5% 5xx · từ 40/s cắt tải 10–81% (503 có `Retry-After`), p95 vẫn ≤ 1,4 s |
+| Sao lưu đầy đủ / khôi phục thử | 9 s + 37 s · khôi phục 47 s, khớp 1083/1083 vé |
 | Phòng chờ: 200 khách vào hàng cùng lúc | 200/200 vào hàng, ~11 s cho tất cả vào, 199 giữ ghế 201 (lần đầu sau khi nghỉ có thể vài 504 — xem mục 5) |
 
 **Thí nghiệm trên trang quản trị** (đo 25/11/2026, laptop tập dượt, mỗi dịch vụ giới hạn 1 CPU và 256 MiB, 3 nút chạy chung 1 laptop):

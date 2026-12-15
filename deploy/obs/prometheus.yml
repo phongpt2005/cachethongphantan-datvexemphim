@@ -1,12 +1,38 @@
 global:
   scrape_interval: 2s
   scrape_timeout: 1500ms
-  evaluation_interval: 5s
+  evaluation_interval: 2s
+rule_files: [/etc/prometheus/rules.yml]
+alerting:
+  alertmanagers: [{ static_configs: [{ targets: ['alertmanager:9093'] }] }]
 scrape_configs:
   # Đích lấy từ file do `cluster.mjs obs on` sinh theo NODE1_IP / NODE2_IP -> đổi IP không phải sửa file này
   - job_name: gateway
     file_sd_configs: [{ files: [/etc/prometheus/targets/gateway.json], refresh_interval: 10s }]
   - job_name: pg-router
     file_sd_configs: [{ files: [/etc/prometheus/targets/pg-router.json], refresh_interval: 10s }]
+  # 4 CSDL qua MỘT postgres-exporter: Prometheus gửi ?target=<CSDL>&auth_module=monitor
+  - job_name: postgres
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    metrics_path: /probe
+    params: { auth_module: [monitor] }
+    file_sd_configs: [{ files: [/etc/prometheus/targets/postgres.json], refresh_interval: 10s }]
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__address__], target_label: instance }
+      - { target_label: __address__, replacement: postgres-exporter:9187 }
+  - job_name: redis
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    static_configs: [{ targets: ['redis-exporter:9121'], labels: { node: node1 } }]
+  # Plugin rabbitmq_prometheus có sẵn trong image -management (cổng 15692, số liệu gộp theo nút)
+  - job_name: rabbitmq
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    static_configs:
+      - { targets: ['rabbit-node1:15692'], labels: { node: node1 } }
+      - { targets: ['rabbit-node2:15692'], labels: { node: node2 } }
+      - { targets: ['rabbit-node3:15692'], labels: { node: node3 } }
   - job_name: prometheus
     static_configs: [{ targets: ['localhost:9090'] }]

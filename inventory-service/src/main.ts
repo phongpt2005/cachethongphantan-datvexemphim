@@ -1,3 +1,4 @@
+import './tracing'; // phải đứng đầu: gắn trace vào http/gRPC/pg trước khi các module đó được nạp
 import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import * as path from 'path';
