@@ -74,7 +74,7 @@
     <a class="logo" href="/admin">PTIT <span>Cinema</span> · Quản trị</a>
     <span class="muted" id="served"></span>
     <div class="grow"></div>
-    <span class="links"><a id="mailLink" target="_blank" rel="noopener">Hộp thư</a><a id="rabbitLink" target="_blank" rel="noopener">RabbitMQ</a><a href="/">Trang bán vé</a></span>
+    <span class="links"><a id="mailLink" target="_blank" rel="noopener">Hộp thư</a><a id="rabbitLink" target="_blank" rel="noopener">RabbitMQ</a><a href="/">Trang bán vé</a><a href="#" id="logoutLink">Đăng xuất</a></span>
   </div>
 </header>
 <main id="app"></main>
@@ -463,6 +463,12 @@ async function tick() {
   timer = setTimeout(tick, 2000);
 }
 function start() { clearTimeout(timer); tick(); }
+// Đăng xuất: xoá mã quản trị của phiên này và quay về trang bán vé (đăng nhập lại ở nút Đăng nhập trên web)
+document.getElementById('logoutLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  try { sessionStorage.removeItem(KEY); } catch {}
+  location.href = '/#/';
+});
 start();
 </script>
 </body>

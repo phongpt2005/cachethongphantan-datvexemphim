@@ -116,6 +116,11 @@
   .me:hover { border-color: var(--acc); background: var(--acc-soft); }
   [hidden].adm-only, .acct-menu[hidden] { display: none !important; }
   .acct { position: relative; }
+  .who-card { display: flex; align-items: center; gap: 14px; margin: 0 0 16px; padding: 16px 18px; border-radius: 14px; background: linear-gradient(90deg, rgba(34, 197, 94, .14), rgba(34, 197, 94, .03)); border: 1px solid rgba(34, 197, 94, .3); }
+  .who-card > .ico { width: 34px; height: 34px; color: var(--acc); flex: none; }
+  .who-card div { flex: 1; display: grid; gap: 2px; font-size: 13.5px; color: var(--muted); }
+  .who-card b { color: var(--white); font-size: 16px; }
+  .who-card .btn { width: auto; margin: 0; padding: 10px 18px; font-size: 14px; }
   .acct .me.in { border-color: var(--acc); }
   .acct .me.admin { border-color: #f59e0b; color: #fde68a; }
   .acct-menu { position: absolute; right: 0; top: calc(100% + 8px); min-width: 230px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 8px; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .8); z-index: 60; }
@@ -1489,7 +1494,8 @@ function openLogin(role) {
       store.setProfile({ name, email });
       try { localStorage.setItem('ptit-cinema-login', '1'); } catch {}
       closeModal(); renderAuth(); toast(`Xin chào ${name}`);
-      if (location.hash.startsWith('#/ve')) route();
+      // Vào thẳng trang của khách hàng
+      if (location.hash.startsWith('#/ve')) route(); else location.hash = '#/ve';
       return;
     }
     const tk = $('lgToken').value.trim();
@@ -2111,6 +2117,7 @@ async function ticketsPage() {
   const list = store.get();
   $('view').innerHTML = `<div class="page">
     <h1 class="page-t">Vé của tôi</h1>
+    ${auth.customer() ? `<div class="who-card">${icon('user')}<div><b>Xin chào ${esc(store.profile().name)}</b><span>${esc(store.profile().email)} · tài khoản khách hàng</span></div><a class="btn" href="#/">Đặt vé mới</a></div>` : ''}
     <p class="muted" style="margin:0;max-width:70ch">Vé đặt trên trình duyệt này hiện bên dưới, trạng thái được kiểm tra lại với hệ thống.</p>
     <section class="lookup-card" aria-labelledby="lkTitle">
       <h2 id="lkTitle">Tra cứu vé</h2>
