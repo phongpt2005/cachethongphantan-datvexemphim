@@ -16,6 +16,10 @@ service InventoryService {
   rpc ConfirmSeats (ConfirmSeatsRequest) returns (ReserveSeatsResponse);
   // Đối soát (booking-service): mọi ghế đang gắn mã đơn, đọc trên CSDL chính
   rpc ListRefSeats (ListRefSeatsRequest) returns (ListRefSeatsResponse);
+  // Danh mục phim cho trang web: phim đang chiếu (kèm số suất, giá từ, suất gần nhất) và phim sắp chiếu
+  rpc ListFilms (ListFilmsRequest) returns (FilmsResponse);
+  // Một phim kèm mọi suất chiếu chưa bắt đầu của nó
+  rpc GetFilm (GetFilmRequest) returns (FilmResponse);
 }
 
 message GetShowtimeRequest {
@@ -159,4 +163,56 @@ message RefSeat {
 
 message ListRefSeatsResponse {
   repeated RefSeat seats = 1;
+}
+
+message ListFilmsRequest {
+  int32 page = 1;        // từ 1; 0 = trang 1
+  int32 pageSize = 2;    // 0 = trả tất cả
+  string query = 3;      // tìm theo tên / đạo diễn / diễn viên (không phân biệt dấu)
+  string genre = 4;      // lọc một thể loại
+  string status = 5;     // '' | 'now' (đang chiếu) | 'soon' (sắp chiếu)
+  string sort = 6;       // 'hot' (mặc định) | 'rating' | 'release' | 'title'
+}
+
+message Film {
+  string id = 1;
+  string title = 2;
+  string genres = 3;
+  int32 durationMin = 4;
+  string ageRating = 5;
+  string director = 6;
+  string cast = 7;
+  string tagline = 8;
+  string synopsis = 9;
+  string releaseDate = 10;   // yyyy-mm-dd
+  double rating = 11;        // 0 = chưa có điểm (phim sắp chiếu)
+  string palette = 12;       // "nền,nhấn" (mã màu) cho poster / trang chi tiết
+  string language = 13;
+  bool nowShowing = 14;      // còn suất chưa chiếu
+  int32 showtimeCount = 15;
+  string nextShowAt = 16;    // ISO, suất gần nhất
+  int32 minPrice = 17;
+  int32 availableSeats = 18; // tổng ghế trống ở các suất chưa chiếu
+  int32 popularity = 19;
+  double hotScore = 20;      // độ hot = mức quan tâm + tỉ lệ ghế đã bán thật ở các suất sắp chiếu
+  int32 hotRank = 21;        // hạng theo độ hot trên toàn danh mục (1 = hot nhất)
+  int32 soldSeats = 22;
+}
+
+message FilmsResponse {
+  repeated Film films = 1;
+  int32 total = 2;           // số phim khớp bộ lọc (trước khi chia trang)
+  int32 page = 3;
+  int32 pageSize = 4;
+  repeated string genres = 5; // mọi thể loại trong danh mục (cho bộ lọc)
+}
+
+message GetFilmRequest {
+  string filmId = 1;
+}
+
+message FilmResponse {
+  Film film = 1;
+  repeated ShowtimeSummary showtimes = 2;
+  repeated Film related = 3; // phim liên quan: chung thể loại / đạo diễn / diễn viên, xếp theo mức giống rồi độ hot
 }

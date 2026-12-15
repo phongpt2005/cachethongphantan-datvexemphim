@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900" role="img" aria-label="Poster phim Đường Đua Sương Mù">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20262e"/><stop offset="1" stop-color="#0b0d10"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".88"/></linearGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#c6d4e6" stop-opacity=".9"/><stop offset="1" stop-color="#c6d4e6" stop-opacity="0"/></radialGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0"/></filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<rect width="600" height="900" fill="url(#bg)"/>
+<path d="M0 640 L0 357 L60 269 L120 392 L180 261 L240 314 L300 296 L360 339 L420 314 L480 335 L540 332 L600 418 L600 900 L0 900Z" fill="#c6d4e6" opacity="0.25"/><path d="M0 660 L0 449 L60 400 L120 403 L180 384 L240 495 L300 398 L360 409 L420 404 L480 449 L540 408 L600 401 L600 900 L0 900Z" fill="#000" opacity="0.35"/><path d="M0 680 L0 514 L60 425 L120 523 L180 499 L240 537 L300 484 L360 546 L420 392 L480 537 L540 435 L600 485 L600 900 L0 900Z" fill="#000" opacity="0.55"/><path d="M0 700 L0 639 L60 579 L120 611 L180 465 L240 565 L300 494 L360 625 L420 481 L480 579 L540 531 L600 635 L600 900 L0 900Z" fill="#000" opacity="0.75"/><circle cx="430" cy="190" r="46" fill="#c6d4e6" opacity=".85"/>
+<rect width="600" height="900" fill="url(#fade)"/>
+<rect width="600" height="900" filter="url(#grain)"/>
+<text x="300" y="576" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="17" letter-spacing="5" fill="#c6d4e6">CUA CUỐI CÙNG TRÊN ĐÈO Ô QUY HỒ</text>
+<text x="300" y="663.6" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="80" letter-spacing="-1" fill="#fff">ĐƯỜNG ĐUA</text><text x="300" y="742" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="80" letter-spacing="-1" fill="#fff">SƯƠNG MÙ</text>
+<line x1="210" x2="390" y1="786" y2="786" stroke="#c6d4e6" stroke-opacity=".6"/>
+<text x="300" y="818" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="15" fill="#fff" fill-opacity=".72">Đạo diễn Khúc Minh Trí</text>
+<text x="300" y="858" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" letter-spacing="3" fill="#fff" fill-opacity=".45">PTIT CINEMA</text>
+</svg>

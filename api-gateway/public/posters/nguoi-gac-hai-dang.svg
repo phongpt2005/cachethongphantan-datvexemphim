@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900" role="img" aria-label="Poster phim Người Gác Hải Đăng">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f3b3a"/><stop offset="1" stop-color="#051514"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".88"/></linearGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#7fe0c8" stop-opacity=".9"/><stop offset="1" stop-color="#7fe0c8" stop-opacity="0"/></radialGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0"/></filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<rect width="600" height="900" fill="url(#bg)"/>
+<path d="M330 250 L600 120 L600 330 Z" fill="#7fe0c8" opacity=".22"/><path d="M330 250 L0 160 L0 300 Z" fill="#7fe0c8" opacity=".12"/>
+      <circle cx="330" cy="250" r="70" fill="url(#glow)"/>
+      <path d="M300 600 L312 270 L348 270 L360 600 Z" fill="#e9f5f1"/><path d="M304 480 L356 480 L358 520 L302 520 Z M308 360 L352 360 L353 395 L307 395 Z" fill="#c9443c"/>
+      <rect x="306" y="226" width="48" height="44" rx="4" fill="#fff7cf"/><path d="M298 226 L330 196 L362 226 Z" fill="#0f3b3a"/>
+      <path d="M200 610 Q330 560 460 610 Z" fill="#0a2626"/><rect y="605" width="600" height="300" fill="#082222"/><path d="M0 600 Q75 585 150 600 T300 600 T450 600 T600 600" fill="none" stroke="#7fe0c8" stroke-opacity="0.12" stroke-width="3"/><path d="M0 634 Q75 619 150 634 T300 634 T450 634 T600 634" fill="none" stroke="#7fe0c8" stroke-opacity="0.17" stroke-width="3"/><path d="M0 668 Q75 653 150 668 T300 668 T450 668 T600 668" fill="none" stroke="#7fe0c8" stroke-opacity="0.22" stroke-width="3"/><path d="M0 702 Q75 687 150 702 T300 702 T450 702 T600 702" fill="none" stroke="#7fe0c8" stroke-opacity="0.27" stroke-width="3"/><path d="M0 736 Q75 721 150 736 T300 736 T450 736 T600 736" fill="none" stroke="#7fe0c8" stroke-opacity="0.32" stroke-width="3"/><path d="M0 770 Q75 755 150 770 T300 770 T450 770 T600 770" fill="none" stroke="#7fe0c8" stroke-opacity="0.37" stroke-width="3"/><path d="M0 804 Q75 789 150 804 T300 804 T450 804 T600 804" fill="none" stroke="#7fe0c8" stroke-opacity="0.42" stroke-width="3"/><path d="M0 838 Q75 823 150 838 T300 838 T450 838 T600 838" fill="none" stroke="#7fe0c8" stroke-opacity="0.47" stroke-width="3"/><path d="M0 872 Q75 857 150 872 T300 872 T450 872 T600 872" fill="none" stroke="#7fe0c8" stroke-opacity="0.52" stroke-width="3"/>
+<rect width="600" height="900" fill="url(#fade)"/>
+<rect width="600" height="900" filter="url(#grain)"/>
+<text x="300" y="576" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="17" letter-spacing="5" fill="#7fe0c8">NGỌN ĐÈN CUỐI CÙNG NGOÀI KHƠI</text>
+<text x="300" y="663.6" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="80" letter-spacing="-1" fill="#fff">NGƯỜI GÁC</text><text x="300" y="742" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="80" letter-spacing="-1" fill="#fff">HẢI ĐĂNG</text>
+<line x1="210" x2="390" y1="786" y2="786" stroke="#7fe0c8" stroke-opacity=".6"/>
+<text x="300" y="818" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="15" fill="#fff" fill-opacity=".72">Đạo diễn Đặng Quốc Bảo</text>
+<text x="300" y="858" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" letter-spacing="3" fill="#fff" fill-opacity=".45">PTIT CINEMA</text>
+</svg>

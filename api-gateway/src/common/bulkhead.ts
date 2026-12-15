@@ -20,6 +20,10 @@ export interface AdaptiveOptions {
  * con số cố định đúng cho máy này lại sai cho máy khác (đo thật: laptop đi vòng host.docker.internal chỉ
  * kịp ~25 vé/s, đi thẳng mạng Docker ~55 vé/s). Mỗi yêu cầu xong:
  *   nhanh hơn targetMs  -> limit += 1/limit   (tăng ~1 sau mỗi "vòng" limit yêu cầu)
+ *                          CHỈ KHI vách ngăn đang dùng tới >= 1/2 giới hạn ("app-limited", như RFC 7661 của TCP):
+ *                          lúc vắng khách, yêu cầu nào cũng nhanh -> trước đây giới hạn leo lên trần dù chưa từng
+ *                          có ngần ấy yêu cầu chạy cùng lúc, rồi đợt mở bán đầu tiên xếp 40+ yêu cầu vào một suất
+ *                          (khoá theo suất -> chạy nối tiếp) -> yêu cầu cuối quá hạn chót -> 504 và mở cầu dao oan.
  *   chậm hơn / quá hạn  -> limit *= backoff   (giảm ngay, tối đa một lần mỗi targetMs)
  * Giới hạn luôn nằm trong [minLimit, maxLimit]. Không truyền AdaptiveOptions = giới hạn cố định.
  */
@@ -57,6 +61,7 @@ export class Bulkhead {
       throw err;
     }
     this.inFlight++;
+    const busy = this.inFlight;
     if (this.inFlight > this.peak) this.peak = this.inFlight;
     const t0 = Date.now();
     let slow = false;
@@ -68,11 +73,11 @@ export class Bulkhead {
       throw err;
     } finally {
       this.inFlight--;
-      if (this.adaptive) this.adapt(Date.now() - t0, slow);
+      if (this.adaptive) this.adapt(Date.now() - t0, slow, busy);
     }
   }
 
-  private adapt(ms: number, timedOut: boolean) {
+  private adapt(ms: number, timedOut: boolean, busy = Infinity) {
     const { targetMs, minLimit = 4, backoff = 0.8 } = this.adaptive!;
     if (timedOut || ms > targetMs) {
       // Một đợt chậm làm nhiều yêu cầu cùng báo chậm: chỉ siết một lần mỗi targetMs
@@ -81,7 +86,7 @@ export class Bulkhead {
         this.lastDecrease = Date.now();
         this.decreases++;
       }
-    } else {
+    } else if (busy >= this.limit / 2) {
       this.limit = Math.min(this.maxLimit, this.limit + 1 / this.limit);
     }
   }

@@ -16,6 +16,8 @@ interface InventoryGrpcService {
   getShowtime: Rpc<{ showtimeId: string }>;
   listSeats: Rpc<{ showtimeId: string }>;
   listShowtimes: Rpc<{}>;
+  listFilms: Rpc<{ page?: number; pageSize?: number; query?: string; genre?: string; status?: string; sort?: string }>;
+  getFilm: Rpc<{ filmId: string }>;
   resetData: Rpc<any>;
 }
 
@@ -150,6 +152,35 @@ export class GatewayService implements OnModuleInit {
         nodeId: this.nodeId,
         timestamp: new Date().toISOString(),
       }),
+    );
+  }
+
+  // Danh mục phim: cùng cầu dao + thử lại có ngân sách như lịch chiếu; cầu dao mở -> trả rỗng kèm lời nhắn
+  async listFilms(q: { page?: number; pageSize?: number; query?: string; genre?: string; status?: string; sort?: string } = {}) {
+    return this.inventoryCircuit.execute(
+      () => retryWithBackoff(async () => {
+        try {
+          const res = await call(this.inventoryGrpc.listFilms(q, meta(), dl()));
+          return { success: true, films: res.films || [], total: res.total || 0, page: res.page || 1, pageSize: res.pageSize || 0, genres: res.genres || [], nodeId: this.nodeId, timestamp: new Date().toISOString() };
+        } catch (err) {
+          throw this.mapGrpcError(err);
+        }
+      }, { maxRetries: 2, baseDelay: 300 }),
+      () => ({ success: false, error: 'Circuit Breaker Open', message: `Dịch vụ rạp phim đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`, films: [], nodeId: this.nodeId, timestamp: new Date().toISOString() }),
+    );
+  }
+
+  async getFilm(filmId: string) {
+    return this.inventoryCircuit.execute(
+      () => retryWithBackoff(async () => {
+        try {
+          const res = await call(this.inventoryGrpc.getFilm({ filmId }, meta(), dl()));
+          return { success: true, film: res.film, showtimes: res.showtimes || [], related: res.related || [], nodeId: this.nodeId, timestamp: new Date().toISOString() };
+        } catch (err) {
+          throw this.mapGrpcError(err);
+        }
+      }, { maxRetries: 2, baseDelay: 300 }),
+      () => ({ success: false, error: 'Circuit Breaker Open', message: `Dịch vụ rạp phim đang gặp sự cố, vui lòng thử lại sau ${Math.round(this.circuitResetMs / 1000)} giây.`, nodeId: this.nodeId, timestamp: new Date().toISOString() }),
     );
   }
 

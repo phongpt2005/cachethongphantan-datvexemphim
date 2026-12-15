@@ -75,6 +75,28 @@ export class GatewayController {
     };
   }
 
+  // Danh mục phim: ?page=&pageSize=&q=&genre=&status=now|soon&sort=hot|rating|release|title (mặc định: phim hot trước)
+  @Get('films')
+  async listFilms(
+    @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('q') q?: string,
+    @Query('genre') genre?: string, @Query('status') status?: string, @Query('sort') sort?: string,
+  ) {
+    const clip = (v?: string, n = 80) => String(v || '').slice(0, n);
+    return this.gatewayService.listFilms({
+      page: Math.max(1, parseInt(page || '1', 10) || 1),
+      pageSize: Math.max(0, Math.min(60, parseInt(pageSize || '0', 10) || 0)),
+      query: clip(q), genre: clip(genre, 60),
+      status: ['now', 'soon'].includes(status || '') ? status : '',
+      sort: ['hot', 'rating', 'release', 'title'].includes(sort || '') ? sort : 'hot',
+    });
+  }
+
+  @Get('films/:filmId')
+  async getFilm(@Param('filmId') filmId: string) {
+    if (!/^[a-z0-9-]{1,60}$/.test(filmId)) throw new HttpException({ statusCode: 404, message: 'Không có phim này' }, 404);
+    return this.gatewayService.getFilm(filmId);
+  }
+
   @Get('showtimes')
   async listShowtimes() {
     return this.gatewayService.listShowtimes();

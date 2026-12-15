@@ -5,6 +5,7 @@ import { InventoryService } from './inventory.service';
 import { Showtime } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
 import { Baseline1765700000000 } from './migrations/1765700000000-Baseline';
+import { Films1765700000001 } from './migrations/1765700000001-Films';
 
 @Module({
   imports: [
@@ -20,7 +21,7 @@ import { Baseline1765700000000 } from './migrations/1765700000000-Baseline';
       entities: [Showtime, Seat],
       // Schema do migration quản lý (src/migrations), không tự sửa bảng lúc khởi động
       synchronize: false,
-      migrations: [Baseline1765700000000],
+      migrations: [Baseline1765700000000, Films1765700000001],
       migrationsRun: true,
       migrationsTransactionMode: 'each',
     }),

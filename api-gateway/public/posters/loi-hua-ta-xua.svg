@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900" role="img" aria-label="Poster phim Lời Hứa Trên Núi Tà Xùa">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e2a44"/><stop offset="1" stop-color="#0b0f18"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".88"/></linearGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffd1dc" stop-opacity=".9"/><stop offset="1" stop-color="#ffd1dc" stop-opacity="0"/></radialGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0"/></filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<rect width="600" height="900" fill="url(#bg)"/>
+<path d="M0 640 L0 414 L60 308 L120 419 L180 296 L240 413 L300 359 L360 368 L420 296 L480 377 L540 299 L600 334 L600 900 L0 900Z" fill="#ffd1dc" opacity="0.25"/><path d="M0 660 L0 423 L60 356 L120 382 L180 415 L240 420 L300 425 L360 381 L420 345 L480 460 L540 419 L600 490 L600 900 L0 900Z" fill="#000" opacity="0.35"/><path d="M0 680 L0 508 L60 475 L120 477 L180 493 L240 461 L300 462 L360 507 L420 391 L480 511 L540 413 L600 522 L600 900 L0 900Z" fill="#000" opacity="0.55"/><path d="M0 700 L0 606 L60 572 L120 619 L180 534 L240 564 L300 471 L360 606 L420 536 L480 608 L540 481 L600 585 L600 900 L0 900Z" fill="#000" opacity="0.75"/><circle cx="430" cy="190" r="46" fill="#ffd1dc" opacity=".85"/>
+<rect width="600" height="900" fill="url(#fade)"/>
+<rect width="600" height="900" filter="url(#grain)"/>
+<text x="300" y="600" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="17" letter-spacing="5" fill="#ffd1dc">GẶP LẠI NHAU TRÊN BIỂN MÂY</text>
+<text x="300" y="675.36" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="68" letter-spacing="-1" fill="#fff">LỜI HỨA TRÊN</text><text x="300" y="742" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="68" letter-spacing="-1" fill="#fff">NÚI TÀ XÙA</text>
+<line x1="210" x2="390" y1="786" y2="786" stroke="#ffd1dc" stroke-opacity=".6"/>
+<text x="300" y="818" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="15" fill="#fff" fill-opacity=".72">Đạo diễn Giáp Thanh Vân</text>
+<text x="300" y="858" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" letter-spacing="3" fill="#fff" fill-opacity=".45">PTIT CINEMA</text>
+</svg>

@@ -142,6 +142,24 @@ Demo thực hiện ngay trên website: đặt vé như khách thật, tắt dị
 | `http://localhost:8090/admin` | Trang quản trị rạp: vai trò CSDL của từng máy, quyền ghi, RabbitMQ, hàng đợi email, vé bán gần đây (đăng nhập bằng `ADMIN_TOKEN`) |
 | `http://localhost:8025/` | Hộp thư (Mailpit): email vé có mã QR do notification-service gửi |
 
+**Giao diện website** (một file `api-gateway/public/index.html`, không framework): bố cục kiểu web xem phim hiện đại. Thanh trên có menu Thể loại / Tình trạng / Năm, ô tìm kiếm gợi ý tức thì và nút Vé của tôi. Thanh bên có 7 mục; trên điện thoại nó thành thanh tab dưới đáy. Các trang:
+
+| Đường dẫn | Nội dung |
+| :--- | :--- |
+| `#/` | Banner 6 phim hot nhất (tự chuyển), Top 10, phim đang chiếu, băng chuyền phim chiếu rạp, sắp chiếu, hàng theo thể loại, chủ đề |
+| `#/phim/<id>` | Chi tiết phim: ảnh nền, poster, nội dung, đạo diễn, diễn viên, thể loại, độ hot. Các tab: Lịch chiếu theo ngày/phòng, Phim liên quan, Diễn viên, Đánh giá |
+| `#/kham-pha?…` | Toàn bộ 36 phim, 14 phim/trang (3 trang), phim hot ở trang đầu; lọc theo tình trạng / thể loại / năm, sắp xếp, tìm kiếm |
+| `#/chu-de` · `#/lich-chieu` · `#/xem-sau` · `#/ve` | Thể loại · lịch chiếu theo ngày · phim đã lưu · vé của tôi và tra cứu vé |
+| `#/suat/<id>` | Chọn ghế (cập nhật trực tiếp qua SSE), hàng chờ ảo, giữ ghế 5 phút, thanh toán mô phỏng, vé QR. Toàn bộ luồng đặt vé cũ được giữ nguyên |
+
+**Đăng nhập** (nút góc phải trên), hai loại tài khoản:
+- **Khách hàng**: đăng nhập bằng họ tên và email. Tên, email được điền sẵn khi đặt vé; vé đã đặt tra lại bằng email đó.
+- **Quản trị viên**: đăng nhập bằng mã `ADMIN_TOKEN` (máy chủ kiểm tra thật qua `/admin/status`). Vào được trang quản trị `/admin` để xem vai trò từng máy, CSDL chính/dự phòng, RabbitMQ và chạy thí nghiệm; thanh bên có thêm mục "Quản trị".
+
+Nút **ĐẶT VÉ** ở trang phim (và "Đặt vé ngay" ở banner) mở hộp chọn ngày và giờ chiếu, bấm giờ là vào thẳng sơ đồ ghế.
+
+Poster và ảnh nền là tranh vector tự vẽ cho các phim hư cấu. Sinh lại sau khi sửa danh mục bằng `node api-gateway/scripts/make-posters.mjs`; danh mục nằm ở `inventory-service/src/catalog/films.data.ts` và được nạp vào CSDL bằng upsert lúc khởi động.
+
 **Xem cụm từ dòng lệnh** (không cần trang quản trị; chạy được trên bất kỳ máy nào trong 3 máy):
 
 ```bash
@@ -246,6 +264,8 @@ Demo bổ trợ lý thuyết Chương 3 (luồng, container): `demo/extra-chuong
 | `POST` | `/holds/:holdId/confirm` | Thanh toán **mô phỏng** (`{ paymentMethod: ewallet \| card \| bank }`) rồi chốt vé. Gọi lại an toàn, không tạo vé hai lần | 201 Created / 410 Gone (hết hạn giữ chỗ) |
 | `DELETE` | `/holds/:holdId` | Huỷ giữ chỗ, trả ghế ngay (ghế cũng tự trả khi hết hạn) | 200 OK / 410 Gone (đã thanh toán) |
 | `GET` | `/showtimes` | Lịch chiếu các suất chưa bắt đầu (kèm `startsAt`, giá, số ghế trống) | 200 OK |
+| `GET` | `/films?page=&pageSize=&q=&genre=&status=now\|soon&sort=hot\|rating\|release\|title` | Danh mục phim (36 phim hư cấu), mặc định **phim hot trước**: độ hot = 60 % mức quan tâm + 40 % tỉ lệ ghế đã bán thật ở các suất sắp chiếu; kèm `hotRank`, `total`, danh sách thể loại. Tìm kiếm không phân biệt dấu | 200 OK |
+| `GET` | `/films/:id` | Một phim + mọi suất chưa chiếu + **phim liên quan** (chung thể loại +3, cùng đạo diễn +4, chung diễn viên +2 mỗi người) | 200 / 404 |
 | `GET` | `/showtimes/:id/events` | Server-Sent Events: báo `seats` mỗi khi sơ đồ ghế của suất đổi (exchange fanout `seats.changed` trên RabbitMQ 3 nút) | 200 (stream) / 503 khi không nối được RabbitMQ |
 | `POST` | `/queue/:showtimeId/join` | Phòng chờ ảo: vào hàng, nhận vé xếp hàng ký HMAC (`suất.epoch.số.hạn.chữ-ký`) | 200 OK |
 | `GET` | `/queue/:showtimeId/status` | Vị trí trong hàng (header `X-Queue-Ticket`): còn bao nhiêu người phía trước, đã tới lượt chưa, còn bao giây tới giờ mở bán, suất đã hết ghế chưa (+ suất khác còn ghế) | 200 OK |

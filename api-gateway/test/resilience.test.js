@@ -101,6 +101,12 @@ console.warn = () => {}; console.error = ((orig) => (...a) => { if (!/^\[CB:/.te
     await new Promise((r) => setTimeout(r, 1100));
     await ab2.run(() => Promise.reject(new HE('conflict', 409))).catch(() => {});
     ok(ab2.getMetrics().limit >= l1, `409 (lỗi nghiệp vụ) không siết giới hạn: ${l1} -> ${ab2.getMetrics().limit}`);
+    // Vắng khách (mỗi lúc 1 yêu cầu, rất nhanh) không được làm giới hạn leo lên trần: đợt đông khách đầu tiên
+    // phải gặp giới hạn đã đo được, không phải con số phình ra lúc rảnh
+    const ab3 = new Bulkhead('c', 48, 1, { targetMs: 750, minLimit: 4 });
+    const q0 = ab3.getMetrics().limit;
+    for (let i = 0; i < 500; i++) await ab3.run(() => Promise.resolve('ok'));
+    ok(ab3.getMetrics().limit === q0, `500 yêu cầu lẻ tẻ lúc vắng khách: giới hạn giữ nguyên ${q0} -> ${ab3.getMetrics().limit} (không phình lên trần 48)`);
   }
 
   console.log(fails ? `\n${fails} FAIL` : '\nTẤT CẢ PASS');

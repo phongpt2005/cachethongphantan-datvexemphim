@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d1908"/><stop offset="1" stop-color="#3a3110"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffe08a" stop-opacity=".9"/><stop offset="1" stop-color="#ffe08a" stop-opacity="0"/></radialGradient>
+<filter id="soft"><feGaussianBlur stdDeviation="6"/></filter><filter id="blur"><feGaussianBlur stdDeviation="22"/></filter></defs>
+<rect width="1600" height="900" fill="url(#bg)"/>
+<g transform="translate(40 0) scale(1)" opacity=".35" filter="url(#blur)"><circle cx="300" cy="330" r="150" fill="#ffe08a" opacity=".9"/><circle cx="300" cy="330" r="260" fill="url(#glow)" opacity=".5"/>
+    <rect x="0" y="380" width="600" height="6" fill="#000" opacity="0.25"/><rect x="0" y="402" width="600" height="8" fill="#000" opacity="0.33"/><rect x="0" y="424" width="600" height="10" fill="#000" opacity="0.41"/><rect x="0" y="446" width="600" height="12" fill="#000" opacity="0.49"/><rect x="0" y="468" width="600" height="14" fill="#000" opacity="0.57"/><rect x="0" y="490" width="600" height="16" fill="#000" opacity="0.65"/><rect x="0" y="512" width="600" height="18" fill="#000" opacity="0.73"/>
+    <path d="M0 620 Q150 560 300 600 T600 580 L600 900 L0 900Z" fill="#000" opacity=".55"/></g>
+<g transform="translate(900 0)"><circle cx="300" cy="330" r="150" fill="#ffe08a" opacity=".9"/><circle cx="300" cy="330" r="260" fill="url(#glow)" opacity=".5"/>
+    <rect x="0" y="380" width="600" height="6" fill="#000" opacity="0.25"/><rect x="0" y="402" width="600" height="8" fill="#000" opacity="0.33"/><rect x="0" y="424" width="600" height="10" fill="#000" opacity="0.41"/><rect x="0" y="446" width="600" height="12" fill="#000" opacity="0.49"/><rect x="0" y="468" width="600" height="14" fill="#000" opacity="0.57"/><rect x="0" y="490" width="600" height="16" fill="#000" opacity="0.65"/><rect x="0" y="512" width="600" height="18" fill="#000" opacity="0.73"/>
+    <path d="M0 620 Q150 560 300 600 T600 580 L600 900 L0 900Z" fill="#000" opacity=".55"/></g>
+<circle cx="1200" cy="380" r="520" fill="url(#glow)" opacity=".18"/>
+</svg>

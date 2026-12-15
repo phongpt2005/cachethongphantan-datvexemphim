@@ -9,6 +9,7 @@ import type { Channel } from 'amqplib';
 import * as os from 'os';
 import { Showtime, seatPrice } from './entities/showtime.entity';
 import { Seat } from './entities/seat.entity';
+import { FILMS } from './catalog/films.data';
 
 const MAX_SEATS_PER_BOOKING = Number(process.env.MAX_SEATS_PER_BOOKING || 6);
 // Giữ chỗ tối đa 15 phút; tiến trình dọn ghế hết hạn chạy mỗi 5 giây
@@ -184,6 +185,7 @@ export class InventoryService implements OnModuleInit {
     } catch (err) {
       console.error(`Seed error: ${err.message}`);
     }
+    await this.seedFilms();
     await this.seedCatalog();
   }
 
@@ -201,6 +203,16 @@ export class InventoryService implements OnModuleInit {
       { id: '106', movieName: 'Thành Phố Không Ngủ', room: 'Phòng 3', showTime: '22:00' },
       { id: '107', movieName: 'Mùa Hè Ở Hội An', room: 'Phòng 4', showTime: '16:45' },
       { id: '108', movieName: 'Mùa Hè Ở Hội An', room: 'Phòng 4', showTime: '19:30' },
+      // Mở rộng danh mục (id mẫu mới, không đụng các suất cũ)
+      { id: '109', movieName: 'Kẻ Trộm Ký Ức', room: 'Phòng 5', showTime: '18:30' },
+      { id: '110', movieName: 'Kẻ Trộm Ký Ức', room: 'Phòng 5', showTime: '21:30' },
+      { id: '111', movieName: 'Bóng Ma Nhà Hát Lớn', room: 'Phòng 6', showTime: '22:15' },
+      { id: '112', movieName: 'Cánh Đồng Gió', room: 'Phòng 6', showTime: '17:00' },
+      { id: '113', movieName: 'Đường Đua Sương Mù', room: 'Phòng 7', showTime: '19:45' },
+      { id: '114', movieName: 'Biệt Đội Mèo Hẻm', room: 'Phòng 7', showTime: '15:30' },
+      { id: '115', movieName: 'Lời Hứa Trên Núi Tà Xùa', room: 'Phòng 8', showTime: '20:30' },
+      { id: '116', movieName: 'Phi Vụ Chợ Lớn', room: 'Phòng 8', showTime: '18:00' },
+      { id: '117', movieName: 'Học Viện Cờ Tướng', room: 'Phòng 4', showTime: '14:30' },
     ];
     let created = 0;
     for (let day = 0; day < CATALOG_DAYS; day++) {
@@ -244,6 +256,126 @@ export class InventoryService implements OnModuleInit {
       GROUP BY s.id, s.price_normal, s.price_vip, s.vip_rows, s.starts_at ORDER BY s.starts_at, s.movie_name`);
     this.stats.replicaReads++;
     return { showtimes: rows.map((r: any) => ({ ...r, startsAt: new Date(r.startsAt).toISOString() })) };
+  }
+
+  // ---- Danh mục phim -----------------------------------------------------------------------------------------
+  // Nạp/cập nhật danh mục từ src/catalog/films.data.ts (upsert: sửa nội dung phim không cần migration). Máy Standby ghi
+  // không được -> bỏ qua, máy Primary làm. Đọc danh mục ở bản sao như lịch chiếu; bản sao chưa có bảng thì đọc CSDL chính.
+  private async seedFilms() {
+    try {
+      for (const f of FILMS) {
+        await this.masterDataSource.query(
+          `INSERT INTO films (id, title, genres, duration_min, age_rating, director, cast_list, tagline, synopsis, release_date, rating, palette, popularity)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+           ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, genres=EXCLUDED.genres, duration_min=EXCLUDED.duration_min,
+             age_rating=EXCLUDED.age_rating, director=EXCLUDED.director, cast_list=EXCLUDED.cast_list, tagline=EXCLUDED.tagline,
+             synopsis=EXCLUDED.synopsis, release_date=EXCLUDED.release_date, rating=EXCLUDED.rating, palette=EXCLUDED.palette,
+             popularity=EXCLUDED.popularity
+           WHERE (films.title, films.genres, films.synopsis, films.rating, films.popularity, films.palette, films.release_date)
+             IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.genres, EXCLUDED.synopsis, EXCLUDED.rating, EXCLUDED.popularity, EXCLUDED.palette, EXCLUDED.release_date)`,
+          [f.id, f.title, f.genres, f.minutes, f.age, f.director, f.cast, f.tagline, f.synopsis, f.release, f.rating, f.palette, f.popularity],
+        );
+      }
+    } catch (err) {
+      console.error(`Seed films: ${err.message}`);
+    }
+  }
+
+  private async filmRows(): Promise<any[]> {
+    const sql = `SELECT id, title, genres, duration_min AS "durationMin", age_rating AS "ageRating", director,
+                        cast_list AS "cast", tagline, synopsis, to_char(release_date, 'YYYY-MM-DD') AS "releaseDate",
+                        rating::float AS rating, palette, language, popularity
+                 FROM films`;
+    try {
+      return await this.replicaDataSource.query(sql);
+    } catch (e: any) {
+      if (e?.code !== '42P01') throw e; // 42P01: bản sao chưa phát lại tới migration tạo bảng
+      return this.masterDataSource.query(sql);
+    }
+  }
+
+  // Toàn bộ danh mục kèm số liệu bán vé thật của các suất chưa chiếu + độ hot + hạng.
+  // Độ hot = 60% mức quan tâm ban đầu + 40% tỉ lệ ghế đã bán (phim chưa có suất: chỉ phần quan tâm) -> phim bán chạy tự leo hạng.
+  private async catalog() {
+    const [films, { showtimes }] = await Promise.all([this.filmRows(), this.listShowtimes()]);
+    const byTitle = new Map<string, any[]>();
+    for (const s of showtimes) {
+      if (!byTitle.has(s.movieName)) byTitle.set(s.movieName, []);
+      byTitle.get(s.movieName)!.push(s);
+    }
+    const list = films.map((f) => {
+      const shows = byTitle.get(f.title) || [];
+      const total = shows.reduce((t, s) => t + s.totalSeats, 0);
+      const free = shows.reduce((t, s) => t + s.availableSeats, 0);
+      const soldPct = total ? ((total - free) / total) * 100 : 0;
+      return {
+        ...f,
+        nowShowing: shows.length > 0,
+        showtimeCount: shows.length,
+        nextShowAt: shows[0]?.startsAt || '',
+        minPrice: shows.length ? Math.min(...shows.map((s) => s.priceNormal)) : 0,
+        availableSeats: free,
+        soldSeats: total - free,
+        hotScore: Math.round((0.6 * f.popularity + 0.4 * soldPct) * 10) / 10,
+        hotRank: 0,
+        _shows: shows,
+      };
+    });
+    list.sort((a, b) => b.hotScore - a.hotScore || b.popularity - a.popularity || a.title.localeCompare(b.title, 'vi'));
+    list.forEach((f, i) => (f.hotRank = i + 1));
+    return list;
+  }
+
+  private static fold(s: string) {
+    return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+  }
+  private static genresOf(f: any): string[] {
+    return String(f.genres || '').split(',').map((g) => g.trim()).filter(Boolean);
+  }
+  private static dto({ _shows, ...f }: any) {
+    return f;
+  }
+
+  async listFilms(req: { page?: number; pageSize?: number; query?: string; genre?: string; status?: string; sort?: string } = {}) {
+    const all = await this.catalog();
+    const genres = [...new Set(all.flatMap((f) => InventoryService.genresOf(f)))].sort((a, b) => a.localeCompare(b, 'vi'));
+    let list = all;
+    const q = InventoryService.fold(String(req.query || '').trim().slice(0, 80));
+    if (q) list = list.filter((f) => InventoryService.fold(`${f.title} ${f.director} ${f.cast} ${f.genres}`).includes(q));
+    if (req.genre) list = list.filter((f) => InventoryService.genresOf(f).includes(req.genre));
+    if (req.status === 'now') list = list.filter((f) => f.nowShowing);
+    if (req.status === 'soon') list = list.filter((f) => !f.nowShowing);
+    const sort = req.sort || 'hot';
+    if (sort === 'rating') list = [...list].sort((a, b) => b.rating - a.rating || a.hotRank - b.hotRank);
+    else if (sort === 'release') list = [...list].sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.hotRank - b.hotRank);
+    else if (sort === 'title') list = [...list].sort((a, b) => a.title.localeCompare(b.title, 'vi'));
+    const total = list.length;
+    const pageSize = Math.max(0, Math.min(60, Number(req.pageSize) || 0));
+    const page = Math.max(1, Number(req.page) || 1);
+    if (pageSize) list = list.slice((page - 1) * pageSize, page * pageSize);
+    return { films: list.map(InventoryService.dto), total, page, pageSize, genres };
+  }
+
+  async getFilm(filmId: string) {
+    const all = await this.catalog();
+    const film = all.find((f) => f.id === filmId);
+    if (!film) throw new RpcException({ code: status.NOT_FOUND, message: `Không có phim ${filmId}` });
+    // Phim liên quan: mỗi thể loại chung +3, cùng đạo diễn +4, mỗi diễn viên chung +2; hoà điểm thì phim hot hơn đứng trước
+    const g = new Set(InventoryService.genresOf(film));
+    const cast = new Set(String(film.cast).replace(/^Lồng tiếng:\s*/, '').split(',').map((c) => c.trim()).filter(Boolean));
+    const related = all
+      .filter((f) => f.id !== film.id)
+      .map((f) => {
+        let score = InventoryService.genresOf(f).filter((x) => g.has(x)).length * 3;
+        if (f.director === film.director) score += 4;
+        score += String(f.cast).replace(/^Lồng tiếng:\s*/, '').split(',').filter((c) => cast.has(c.trim())).length * 2;
+        return { f, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.f.hotRank - b.f.hotRank)
+      .slice(0, 12)
+      .map((x) => InventoryService.dto(x.f));
+    return { film: InventoryService.dto(film), showtimes: film._shows, related };
   }
 
   async resetData() {

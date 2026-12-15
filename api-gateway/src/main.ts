@@ -14,7 +14,12 @@ async function bootstrap() {
   app.use(metricsMiddleware);
 
   // Website đặt vé (/) và trang quản trị (/admin) phục vụ từ thư mục public
-  app.useStaticAssets(path.join(__dirname, '..', 'public'), { extensions: ['html'] });
+  // HTML luôn hỏi lại máy chủ (no-cache + ETag): giao diện mới có hiệu lực ngay sau khi deploy,
+  // không kẹt bản cũ trong bộ nhớ đệm trình duyệt; poster, ảnh nền SVG vẫn được cache 1 giờ
+  app.useStaticAssets(path.join(__dirname, '..', 'public'), {
+    extensions: ['html'],
+    setHeaders: (res: any, file: string) => res.setHeader('Cache-Control', file.endsWith('.html') ? 'no-cache' : 'public, max-age=3600'),
+  });
 
   // Enable class-validator global pipe
   app.useGlobalPipes(

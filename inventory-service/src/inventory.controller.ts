@@ -41,6 +41,16 @@ export class InventoryController {
     return this.inventoryService.getShowtime(data.showtimeId).catch((e) => { throw asUnavailable(e); });
   }
 
+  @GrpcMethod('InventoryService', 'ListFilms')
+  async listFilms(data: { page?: number; pageSize?: number; query?: string; genre?: string; status?: string; sort?: string }) {
+    return this.inventoryService.listFilms(data || {}).catch((e) => { throw asUnavailable(e); });
+  }
+
+  @GrpcMethod('InventoryService', 'GetFilm')
+  async getFilm(data: { filmId: string }) {
+    return this.inventoryService.getFilm(data.filmId).catch((e) => { throw asUnavailable(e); });
+  }
+
   @GrpcMethod('InventoryService', 'ListShowtimes')
   async listShowtimes() {
     return this.inventoryService.listShowtimes().catch((e) => { throw asUnavailable(e); });

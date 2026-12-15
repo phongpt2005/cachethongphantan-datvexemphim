@@ -442,6 +442,14 @@ fi
 as_pg repmgr -f "$CONF" cluster show || true
 log "khởi động repmgrd (giám sát + tự động failover)"
 ( while true; do
+    # File PID cũ (container khởi động lại, repmgrd bị giết) có thể trỏ tới một PID đã bị tiến trình KHÁC dùng lại
+    # (đã gặp: walreceiver) -> repmgrd tưởng mình đang chạy, từ chối khởi động, lặp mãi và nút mất tự động failover.
+    # Chỉ giữ file khi PID trong đó đúng là một repmgrd còn sống.
+    pidf=/tmp/repmgrd.pid
+    if [ -f "$pidf" ] && ! cat "/proc/$(cat "$pidf" 2>/dev/null)/cmdline" 2>/dev/null | tr '\0' ' ' | grep -q repmgrd; then
+      log "xoá file PID repmgrd cũ ($(cat "$pidf" 2>/dev/null) không còn là repmgrd)"
+      rm -f "$pidf"
+    fi
     as_pg repmgrd -f "$CONF" --daemonize=false || true
     log "repmgrd dừng -> khởi động lại sau 2 s (đánh giá lại trạng thái cụm)"
     sleep 2

@@ -43,7 +43,14 @@ async function http(method, url, body, headers = {}, t = 15000) {
 }
 const psql = (ct, db, sql) => execFileSync('docker', ['exec', ct, 'psql', '-U', 'postgres', '-d', db, '-tAc', sql], { encoding: 'utf8' }).trim();
 const primaryOf = (kind, db) => [`pg-${kind}-node1`, `pg-${kind}-node2`].find((ct) => { try { return psql(ct, db, 'select not pg_is_in_recovery()') === 't'; } catch { return false; } });
-const freeSeats = async (sid, base = G1) => ((await http('GET', `${base}/movies/${sid}`)).data?.seats || []).filter((s) => s.status === 'available');
+// Thử lại khi đọc hụt (gateway vừa khởi động lại / cầu dao đang thử): danh sách rỗng làm bài sau đó lỗi oan
+const freeSeats = async (sid, base = G1) => {
+  for (let i = 0; ; i++) {
+    const seats = ((await http('GET', `${base}/movies/${sid}`)).data?.seats || []).filter((s) => s.status === 'available');
+    if (seats.length || i >= 4) return seats;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+};
 let ST = null;
 const st = async (i) => {
   ST ||= ((await http('GET', `${G1}/showtimes`)).data?.showtimes || []).sort((a, b) => b.availableSeats - a.availableSeats).map((x) => x.id);

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900" role="img" aria-label="Poster phim Chuyện Tình Trạm Xăng">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e1410"/><stop offset="1" stop-color="#100706"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".88"/></linearGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ff8a5c" stop-opacity=".9"/><stop offset="1" stop-color="#ff8a5c" stop-opacity="0"/></radialGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0"/></filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<rect width="600" height="900" fill="url(#bg)"/>
+<path d="M270 470 L330 470 L560 900 L40 900Z" fill="#000" opacity=".7"/><rect x="299" y="480" width="3" height="8" fill="#ff8a5c"/><rect x="298" y="487" width="5" height="13" fill="#ff8a5c"/><rect x="297" y="506" width="7" height="18" fill="#ff8a5c"/><rect x="296" y="539" width="8" height="23" fill="#ff8a5c"/><rect x="295" y="585" width="10" height="28" fill="#ff8a5c"/><rect x="294" y="644" width="12" height="33" fill="#ff8a5c"/><rect x="293" y="716" width="14" height="38" fill="#ff8a5c"/><rect x="292" y="802" width="15" height="43" fill="#ff8a5c"/><circle cx="300" cy="420" r="80" fill="url(#glow)"/><rect y="0" width="600" height="470" fill="#ff8a5c" opacity=".08"/>
+<rect width="600" height="900" fill="url(#fade)"/>
+<rect width="600" height="900" filter="url(#grain)"/>
+<text x="300" y="588" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="17" letter-spacing="5" fill="#ff8a5c">ĐỔ ĐẦY BÌNH, ĐỔ LUÔN CẢ TIM</text>
+<text x="300" y="669.48" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="74" letter-spacing="-1" fill="#fff">CHUYỆN TÌNH</text><text x="300" y="742" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="74" letter-spacing="-1" fill="#fff">TRẠM XĂNG</text>
+<line x1="210" x2="390" y1="786" y2="786" stroke="#ff8a5c" stroke-opacity=".6"/>
+<text x="300" y="818" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="15" fill="#fff" fill-opacity=".72">Đạo diễn Lạc Hồng Phúc</text>
+<text x="300" y="858" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" letter-spacing="3" fill="#fff" fill-opacity=".45">PTIT CINEMA</text>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900" role="img" aria-label="Poster phim Đường Về Nhà">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a1a12"/><stop offset="1" stop-color="#0f0906"/></linearGradient>
+  <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".88"/></linearGradient>
+  <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffcf9e" stop-opacity=".9"/><stop offset="1" stop-color="#ffcf9e" stop-opacity="0"/></radialGradient>
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0"/></filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<rect width="600" height="900" fill="url(#bg)"/>
+<path d="M270 470 L330 470 L560 900 L40 900Z" fill="#000" opacity=".7"/><rect x="299" y="480" width="3" height="8" fill="#ffcf9e"/><rect x="298" y="487" width="5" height="13" fill="#ffcf9e"/><rect x="297" y="506" width="7" height="18" fill="#ffcf9e"/><rect x="296" y="539" width="8" height="23" fill="#ffcf9e"/><rect x="295" y="585" width="10" height="28" fill="#ffcf9e"/><rect x="294" y="644" width="12" height="33" fill="#ffcf9e"/><rect x="293" y="716" width="14" height="38" fill="#ffcf9e"/><rect x="292" y="802" width="15" height="43" fill="#ffcf9e"/><circle cx="300" cy="420" r="80" fill="url(#glow)"/><rect y="0" width="600" height="470" fill="#ffcf9e" opacity=".08"/>
+<rect width="600" height="900" fill="url(#fade)"/>
+<rect width="600" height="900" filter="url(#grain)"/>
+<text x="300" y="576" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="17" letter-spacing="5" fill="#ffcf9e">1.700 CÂY SỐ BẰNG XE MÁY</text>
+<text x="300" y="663.6" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="80" letter-spacing="-1" fill="#fff">ĐƯỜNG VỀ</text><text x="300" y="742" text-anchor="middle" font-family="'Segoe UI Black','Arial Black','Segoe UI',sans-serif" font-weight="900" font-size="80" letter-spacing="-1" fill="#fff">NHÀ</text>
+<line x1="210" x2="390" y1="786" y2="786" stroke="#ffcf9e" stroke-opacity=".6"/>
+<text x="300" y="818" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="15" fill="#fff" fill-opacity=".72">Đạo diễn Huỳnh Kim Ngọc</text>
+<text x="300" y="858" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" letter-spacing="3" fill="#fff" fill-opacity=".45">PTIT CINEMA</text>
+</svg>

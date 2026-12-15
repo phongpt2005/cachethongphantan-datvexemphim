@@ -69,7 +69,7 @@ Xếp A và B cạnh nhau; D để ở màn hình thứ hai, hoặc chuyển tab
 Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy → nói 1–2 câu**. Phần "Nói" chỉ là gợi ý ý chính, đừng đọc thuộc lòng.
 
 ### Phần 1 — Một địa chỉ, hai máy phía sau (2 phút)
-**Làm:** ở C, bấm qua lại "Phim đang chiếu" và "Vé của tôi" vài lần.
+**Làm:** ở C, bấm qua lại các mục ở thanh bên trái ("Trang chủ", "Khám phá", "Vé của tôi") hoặc mở vài trang phim.
 **Chỉ:** góc phải trên đổi luân phiên **Máy 1 ↔ Máy 2**.
 **Làm tiếp:** Docker Desktop → **Stop `gateway-node1`**. Ở C tiếp tục bấm, xem phim, chọn ghế.
 **Chỉ:** web vẫn chạy, góc phải chỉ còn **Máy 2**. Trang quản trị D: thẻ Máy 1 có *Web: Không phản hồi*.
@@ -77,7 +77,7 @@ Mỗi phần theo cùng một nhịp: **làm → chỉ cho mọi người thấy
 **Trả lại:** Start `gateway-node1`.
 
 ### Phần 2 — Đặt vé thật, email đến sau (2 phút)
-**Làm:** ở C, chọn suất, chọn 2 ghế, nhập tên và email (ví dụ `an@example.com`) → *Tiếp tục thanh toán* → *Thanh toán*.
+**Làm:** ở C, mở một phim (ví dụ banner *Mắt Bão* → *Đặt vé ngay*), chọn suất ở tab *Lịch chiếu*, chọn 2 ghế, nhập tên và email (ví dụ `an@example.com`) → *Tiếp tục thanh toán* → *Thanh toán*.
 **Chỉ:**
 - Vé có mã QR và dòng dữ kiện: máy nhận đơn, CSDL chính ở máy nào, bao nhiêu ms.
 - Hộp thư E: email có cả 2 vé và QR. Cuối email: *"đơn xử lý bởi Máy X · email gửi bởi dịch vụ thông báo Máy Y"*.

@@ -2,240 +2,681 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PTIT Cinema – Đặt vé xem phim</title>
+<meta name="description" content="Phim hot, phim đang chiếu và sắp chiếu tại PTIT Cinema. Chọn ghế trên sơ đồ trực tiếp, giữ ghế 5 phút để thanh toán, nhận vé QR qua email.">
+<meta name="theme-color" content="#0b0d12">
+<meta property="og:title" content="PTIT Cinema – Đặt vé xem phim">
+<meta property="og:description" content="Chọn phim, chọn suất, chọn ghế và nhận vé QR trong một phút.">
+<meta property="og:image" content="backdrops/mat-bao.svg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2322c55e'/%3E%3Cpath d='M12.5 9.5l10 6.5-10 6.5z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   :root {
-    --bg: #0e0c11;
-    --bg-2: #17141c;
-    --card: #1d1923;
-    --line: #2e2836;
-    --ink: #f3eef5;
-    --muted: #a59bae;
-    --red: #e5484d;
-    --red-dark: #b3261e;
-    --gold: #f5c451;
-    --ok: #46c37b;
-    --warn: #f0a33a;
-    --seat: #4a4255;
-    --seat-vip: #6b4f2c;
-    --seat-sold: #1a171f;
-    --radius: 14px;
+    --bg: #0b0d12;
+    --bg-2: #10131a;
+    --card: #151922;
+    --card-2: #1b202b;
+    --line: rgba(255, 255, 255, .09);
+    --line-2: rgba(255, 255, 255, .16);
+    --ink: #e2e8f0;
+    --white: #fff;
+    --muted: rgba(255, 255, 255, .55);
+    --dim: rgba(255, 255, 255, .38);
+    --acc: #22c55e;
+    --acc-2: #16a34a;
+    --acc-soft: rgba(34, 197, 94, .14);
+    --gold: #f5c542;
+    --red: #ef4444;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --seat: #2a303c;
+    --seat-vip: #4a3d1c;
+    --seat-sold: #12151b;
+    --side: 94px;
+    --head: 64px;
+    --gut: 14px;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+    --z-side: 9; --z-header: 10; --z-pop: 15; --z-modal: 20; --z-toast: 30;
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Segoe UI", "Open Sans", system-ui, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
-  a { color: inherit; }
-  button { font: inherit; cursor: pointer; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; overflow-x: clip; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; min-height: 100dvh; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  img { display: block; max-width: 100%; }
+  button { font: inherit; cursor: pointer; color: inherit; background: none; border: 0; padding: 0; }
   button:disabled { cursor: not-allowed; }
-  :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 6px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .skip { position: fixed; left: 12px; top: -60px; z-index: 40; background: var(--acc); color: #04140a; padding: 8px 14px; border-radius: 8px; font-weight: 700; }
+  .skip:focus { top: 12px; }
+  .ico { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .ico.sm { width: 16px; height: 16px; }
+  .ico.fill { fill: currentColor; stroke: none; }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  .muted { color: var(--muted); }
 
-  header { position: sticky; top: 0; z-index: 10; background: rgba(14, 12, 17, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
-  .bar { max-width: 1180px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 22px; }
-  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: .3px; text-decoration: none; }
-  .logo i { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, var(--red), var(--red-dark)); display: grid; place-items: center; font-style: normal; font-size: 15px; }
-  .logo span { color: var(--red); }
-  nav { display: flex; gap: 4px; }
-  nav a { text-decoration: none; padding: 7px 12px; border-radius: 8px; color: var(--muted); font-weight: 600; }
-  nav a.active, nav a:hover { color: var(--ink); background: var(--bg-2); }
+  /* ---------- Thanh trên cùng ---------- */
+  header { position: fixed; inset: 0 0 auto 0; height: var(--head); z-index: var(--z-header); display: flex; align-items: center; gap: 26px; padding: 0 24px 0 22px; background: linear-gradient(to bottom, rgba(11, 13, 18, .85), rgba(11, 13, 18, 0)); transition: background .3s; }
+  body.scrolled header, body:not(.at-hero) header { background: rgba(11, 13, 18, .95); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .logo { display: flex; align-items: center; gap: 9px; font-weight: 900; font-size: 21px; letter-spacing: -.03em; white-space: nowrap; color: var(--white); }
+  /* Logo mùa Giáng sinh: mũ Noel trên nút phát, tuyết phủ chữ PTIT, dây đèn nhấp nháy dưới chữ CINEMA */
+  .logo { gap: 8px; }
+  .logo .logo-ico { width: 36px; height: 36px; flex: none; margin-top: -6px; filter: drop-shadow(0 4px 10px rgba(34, 197, 94, .35)); transition: transform .3s; transform-origin: 40% 80%; }
+  .logo:hover .logo-ico { transform: rotate(-8deg) scale(1.05); }
+  .logo-txt { display: inline-flex; align-items: baseline; gap: 6px; }
+  .logo .lw { position: relative; display: inline-block; line-height: 1; }
+  .logo .snowy { color: #fff; text-shadow: 0 0 18px rgba(255, 255, 255, .25); }
+  .logo .snowy::before { content: ""; position: absolute; left: -2px; right: -2px; top: -4px; height: 7px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 8' preserveAspectRatio='none'%3E%3Cpath d='M0 8V4.5C3 1 7 .5 10 2.5s5 2.6 8 .6S24-.2 28 1.8s6 3 10 1 7-2.8 11-.8 7 2.6 11 1V8z' fill='%23fff'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .35)); pointer-events: none; }
+  .logo .xmas { background: linear-gradient(180deg, #86efac 0%, #22c55e 55%, #15803d 100%); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: 7px; margin-bottom: -7px; }
+  .logo .lights { position: absolute; left: -2px; right: -2px; bottom: -3px; width: calc(100% + 4px); height: 8px; overflow: visible; }
+  .logo .lights circle { filter: drop-shadow(0 0 2.5px currentColor); }
+  .logo .lights .b1 { animation: twinkle 1.6s ease-in-out infinite; }
+  .logo .lights .b2 { animation: twinkle 1.6s ease-in-out .8s infinite; }
+  .logo .flake { width: 13px; height: 13px; color: #e0f2fe; align-self: flex-start; margin: -4px 0 0 -4px; opacity: .85; animation: flake 6s linear infinite; }
+  @keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  @keyframes flake { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .logo .lights circle, .logo .flake { animation: none; } }
+  .topnav { display: flex; gap: 6px; }
+  .dd { position: relative; }
+  .dd > button { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-radius: 8px; color: rgba(255, 255, 255, .75); font-size: 14px; font-weight: 500; transition: color .2s, background .2s; }
+  .dd > button:hover, .dd.open > button { color: var(--white); background: rgba(255, 255, 255, .06); }
+  .dd > button svg { width: 14px; height: 14px; transition: transform .2s; }
+  .dd.open > button svg { transform: rotate(180deg); }
+  .dd-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: var(--z-pop); min-width: 200px; background: #151922; border: 1px solid var(--line); border-radius: 12px; padding: 8px; box-shadow: 0 20px 50px -10px rgba(0, 0, 0, .8); display: none; }
+  .dd.open .dd-menu { display: grid; animation: pop .18s var(--ease); }
+  .dd-menu.cols { grid-template-columns: repeat(3, minmax(130px, 1fr)); min-width: 440px; }
+  .dd-menu a { padding: 8px 12px; border-radius: 8px; font-size: 13.5px; color: rgba(255, 255, 255, .78); white-space: nowrap; }
+  .dd-menu a:hover { background: rgba(255, 255, 255, .07); color: var(--acc); }
   .grow { flex: 1; }
+  .quick { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 10px; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); line-height: 1.1; white-space: nowrap; transition: border-color .2s; }
+  .quick:hover { border-color: var(--acc); }
+  .quick i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--acc); color: #04140a; font-style: normal; }
+  .quick small { display: block; font-size: 10px; color: var(--muted); }
+  .quick b { font-size: 12.5px; font-weight: 800; letter-spacing: .02em; }
+  .search { position: relative; width: 300px; }
+  .search input { width: 100%; height: 40px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, .07); color: var(--white); padding: 0 40px 0 40px; font: inherit; font-size: 13.5px; transition: border-color .2s, background .2s; }
+  .search input::placeholder { color: var(--dim); }
+  .search input:focus { outline: none; border-color: var(--acc); background: rgba(255, 255, 255, .1); }
+  .search > svg { position: absolute; left: 13px; top: 11px; width: 18px; height: 18px; color: var(--dim); pointer-events: none; }
+  .search kbd { position: absolute; right: 12px; top: 11px; font: 600 11px Inter, sans-serif; color: var(--dim); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+  .suggest { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: var(--z-pop); background: #151922; border: 1px solid var(--line); border-radius: 14px; padding: 6px; box-shadow: 0 20px 50px -10px rgba(0, 0, 0, .85); display: none; }
+  .suggest.show { display: block; }
+  .suggest a { display: grid; grid-template-columns: 38px 1fr; gap: 10px; align-items: center; padding: 6px; border-radius: 9px; }
+  .suggest a:hover, .suggest a.hl { background: rgba(255, 255, 255, .07); }
+  .suggest img { width: 38px; aspect-ratio: 2 / 3; border-radius: 5px; object-fit: cover; }
+  .suggest b { display: block; font-size: 13.5px; font-weight: 600; color: var(--white); }
+  .suggest small { font-size: 12px; color: var(--muted); }
+  .suggest .all { display: block; text-align: center; font-size: 13px; color: var(--acc); padding: 8px; }
+  .suggest .none { padding: 12px; font-size: 13px; color: var(--muted); }
+  .me { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line-2); font-weight: 600; font-size: 13.5px; color: var(--white); white-space: nowrap; transition: border-color .2s, background .2s; }
+  .me:hover { border-color: var(--acc); background: var(--acc-soft); }
+  [hidden].adm-only, .acct-menu[hidden] { display: none !important; }
+  .acct { position: relative; }
+  .acct .me.in { border-color: var(--acc); }
+  .acct .me.admin { border-color: #f59e0b; color: #fde68a; }
+  .acct-menu { position: absolute; right: 0; top: calc(100% + 8px); min-width: 230px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 8px; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .8); z-index: 60; }
+  .acct-menu .who { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+  .acct-menu .who b { display: block; color: var(--white); font-size: 14.5px; }
+  .acct-menu a, .acct-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 9px; font: inherit; font-size: 14px; color: var(--white); background: none; border: 0; cursor: pointer; text-align: left; }
+  .acct-menu a:hover, .acct-menu button:hover { background: var(--acc-soft); }
+  .role-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: rgba(255, 255, 255, .04); padding: 5px; border-radius: 12px; margin: 14px 0 4px; }
+  .role-tabs button { display: flex; align-items: center; justify-content: center; gap: 7px; height: 40px; border-radius: 9px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+  .role-tabs button[aria-selected="true"] { background: var(--acc); color: #04140a; }
+  .role-tabs button.adm[aria-selected="true"] { background: #f59e0b; }
+  .auth-perks { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
+  .auth-perks li::before { content: "✓ "; color: var(--acc); font-weight: 700; }
+  .modal .actions { display: flex; gap: 10px; justify-content: flex-end; }
+  .modal .actions .btn { width: auto; margin: 0; padding: 12px 22px; }
+  .pick-days { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 12px; }
+  .pick-list { display: grid; gap: 14px; max-height: 50dvh; overflow: auto; }
+  .me .count { background: var(--acc); color: #04140a; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 0 6px; line-height: 17px; }
+  .search-btn { display: none; width: 40px; height: 40px; border-radius: 50%; place-items: center; }
   /* Chip "Phục vụ bởi Máy 1/2" chỉ hiện ở chế độ demo (?demo=1): người dùng thật không cần biết hạ tầng */
-  .server { display: none; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
+  .server { display: none; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); background: rgba(255, 255, 255, .05); border: 1px solid var(--line); padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
   body.demo .server { display: flex; }
-  .server b { color: var(--ink); }
+  .server b { color: var(--white); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-  .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(70, 195, 123, .18); }
-  .dot.bad { background: var(--red); box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
-
-  .alert { display: none; background: #3a2414; color: #ffd9a8; border-bottom: 1px solid #5c3a1c; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(34, 197, 94, .2); }
+  .dot.bad { background: var(--red); box-shadow: 0 0 0 3px rgba(239, 68, 68, .2); }
+  .alert { position: fixed; top: var(--head); left: 0; right: 0; z-index: var(--z-header); display: none; background: #3a2414; color: #ffd9a8; border-bottom: 1px solid #5c3a1c; }
   .alert.show { display: block; }
   .alert.err { background: #3a1517; color: #ffc2c4; border-color: #5c2226; }
-  .alert div { max-width: 1180px; margin: 0 auto; padding: 9px 20px; font-size: 14px; }
+  .alert > div { padding: 9px 24px 9px calc(var(--side) + var(--gut)); font-size: 14px; }
 
-  main { flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 26px 20px 50px; }
-  footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-  footer div { max-width: 1180px; margin: 0 auto; padding: 16px 20px; display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
-  #footStat { display: none; }
-  body.demo #footStat { display: inline; }
+  /* ---------- Thanh bên (icon trên, chữ dưới) ---------- */
+  .side { position: fixed; top: var(--head); left: 0; bottom: 0; width: var(--side); z-index: var(--z-side); padding: 22px 8px; display: flex; flex-direction: column; gap: 10px; background: linear-gradient(to right, rgba(11, 13, 18, .7), rgba(11, 13, 18, 0)); }
+  body.scrolled .side, body:not(.at-hero) .side { background: var(--bg); }
+  .side a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; height: 76px; border-radius: 12px; color: rgba(255, 255, 255, .45); font-size: 11.5px; font-weight: 500; text-align: center; transition: color .2s, background .2s; }
+  .side a .ico { width: 23px; height: 23px; }
+  .side a:hover { color: var(--white); background: rgba(255, 255, 255, .05); }
+  .side a.active { color: var(--acc); font-weight: 700; }
 
-  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
-  h2 { font-size: 21px; margin: 0 0 14px; }
-  .muted { color: var(--muted); }
-  .hero { padding: 28px; border-radius: var(--radius); margin-bottom: 30px; background: radial-gradient(1200px 300px at 0% 0%, rgba(229, 72, 77, .28), transparent 60%), var(--bg-2); border: 1px solid var(--line); }
-  .hero p { margin: 0; color: var(--muted); max-width: 640px; }
+  main { display: block; padding: 0 0 80px var(--side); min-height: 100dvh; outline: none; }
+  .page { padding: calc(var(--head) + 26px) 28px 0 var(--gut); }
 
-  .movies { display: grid; gap: 18px; }
-  .movie { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
-  .poster { aspect-ratio: 2 / 3; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; justify-content: flex-end; font-weight: 800; font-size: 20px; line-height: 1.15; text-shadow: 0 2px 12px rgba(0, 0, 0, .5); position: relative; overflow: hidden; }
-  .poster small { font-size: 11px; font-weight: 600; letter-spacing: 1.5px; opacity: .8; text-transform: uppercase; margin-bottom: 6px; }
-  .poster .age { position: absolute; top: 10px; left: 10px; font-size: 11px; background: rgba(0, 0, 0, .55); padding: 2px 7px; border-radius: 5px; text-shadow: none; }
-  .movie h3 { margin: 2px 0 4px; font-size: 21px; }
-  .meta { display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
-  .meta span { background: var(--bg-2); border: 1px solid var(--line); padding: 1px 9px; border-radius: 999px; }
-  .movie p { margin: 0 0 14px; color: #d6cedb; }
+  /* ---------- Banner lớn ---------- */
+  .hero { position: relative; height: max(560px, min(100dvh, 880px)); margin-left: calc(-1 * var(--side)); overflow: hidden; isolation: isolate; background: #05070a; }
+  .slide { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .8s ease, visibility .8s; }
+  .slide.on { opacity: 1; visibility: visible; }
+  .slide > img.bd { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; transform: scale(1.04); transition: transform 7s linear; }
+  .slide.on > img.bd { transform: scale(1); }
+  .slide::before { content: ""; position: absolute; inset: 0; z-index: -1; background:
+      linear-gradient(90deg, rgba(11, 13, 18, .97) 0%, rgba(11, 13, 18, .82) 30%, rgba(11, 13, 18, .25) 62%, rgba(11, 13, 18, .1) 100%),
+      linear-gradient(0deg, var(--bg) 0%, rgba(11, 13, 18, 0) 34%); }
+  .slide .art { position: absolute; right: 7%; bottom: 13%; width: min(30vw, 400px); aspect-ratio: 2 / 3; border-radius: 14px; overflow: hidden; box-shadow: 0 40px 80px -20px rgba(0, 0, 0, .9), 0 0 0 1px rgba(255, 255, 255, .1); transform: translateY(16px); opacity: 0; transition: transform .9s .15s var(--ease), opacity .9s .15s; }
+  .slide.on .art { transform: none; opacity: 1; }
+  .slide .art img { width: 100%; height: 100%; object-fit: cover; }
+  .hero-c { position: absolute; left: calc(var(--side) + 66px); bottom: 21%; width: min(600px, 46vw); }
+  .slide .hero-c > * { opacity: 0; transform: translateY(14px); transition: opacity .6s, transform .6s var(--ease); }
+  .slide.on .hero-c > * { opacity: 1; transform: none; }
+  .slide.on .hero-c > :nth-child(2) { transition-delay: .08s; } .slide.on .hero-c > :nth-child(3) { transition-delay: .14s; }
+  .slide.on .hero-c > :nth-child(4) { transition-delay: .2s; } .slide.on .hero-c > :nth-child(5) { transition-delay: .26s; }
+  .hero-t { margin: 0 0 18px; font-size: clamp(40px, 5.4vw, 76px); line-height: .98; font-weight: 900; letter-spacing: -.035em; color: var(--white); text-shadow: 0 6px 30px rgba(0, 0, 0, .6); }
+  .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13.5px; font-weight: 600; color: var(--white); }
+  .top { display: inline-flex; align-items: center; height: 24px; padding: 0 11px; border-radius: 999px; background: var(--acc); color: #fff; font-size: 12px; font-weight: 800; letter-spacing: .02em; }
+  .badges .bar-sep { width: 1px; height: 13px; background: rgba(255, 255, 255, .35); }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .tags span, .tags a { font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 6px; background: rgba(255, 255, 255, .1); color: rgba(255, 255, 255, .85); transition: background .2s, color .2s; }
+  .tags a:hover { background: var(--acc-soft); color: var(--acc); }
+  .hero-p { margin: 0 0 26px; color: rgba(255, 255, 255, .78); font-size: 15px; max-width: 560px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .hero-a { display: flex; gap: 14px; align-items: center; }
+  .pill { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 52px; padding: 0 30px; border-radius: 999px; background: var(--acc); color: #fff; font-weight: 700; font-size: 17px; box-shadow: 0 12px 30px -10px rgba(34, 197, 94, .7); transition: background .2s, transform .15s var(--ease); }
+  .pill:hover { background: #2ad468; }
+  .pill:active { transform: scale(.97); }
+  .round { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .5); color: var(--white); transition: border-color .2s, background .2s; }
+  .round:hover { border-color: var(--white); background: rgba(255, 255, 255, .1); }
+  .dots { position: absolute; right: 60px; bottom: 16%; display: flex; gap: 7px; z-index: 2; }
+  .dots button { width: 8px; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, .35); transition: width .3s var(--ease), background .3s; }
+  .dots button[aria-selected="true"] { width: 26px; background: var(--acc); }
+  .hero .skeleton { position: absolute; inset: 0; border-radius: 0; height: auto; }
+
+  /* ---------- Khối nội dung ---------- */
+  .sec { padding: 0 28px 0 var(--gut); margin-top: 44px; }
+  .hero + .sec { margin-top: -40px; position: relative; z-index: 2; }
+  .sec-h { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  .sec-h h2 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; color: var(--white); display: flex; align-items: center; gap: 6px; }
+  .sec-h h2 a:hover { color: var(--acc); }
+  .sec-h h2 svg { width: 22px; height: 22px; color: var(--muted); }
+  .sec-h .all { font-size: 13px; color: var(--muted); white-space: nowrap; transition: color .2s; }
+  .sec-h .all:hover { color: var(--acc); }
+  .sec-h .nav2 { display: flex; gap: 8px; align-items: center; }
+  .arrow { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgba(255, 255, 255, .07); border: 1px solid var(--line); transition: background .2s, opacity .2s; }
+  .arrow:hover { background: rgba(255, 255, 255, .14); }
+  .arrow:disabled { opacity: .3; }
+  .arrow svg { width: 16px; height: 16px; }
+
+  /* Lưới poster: thẻ rộng ~186 px, cách 20 px */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 26px 20px; }
+  .rail { display: grid; grid-auto-flow: column; grid-auto-columns: 186px; gap: 20px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; padding-bottom: 6px; scrollbar-width: none; }
+  .rail::-webkit-scrollbar { display: none; }
+  .rail > * { scroll-snap-align: start; }
+  .card { min-width: 0; display: block; }
+  .card .pic { position: relative; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--card); }
+  .card .pic img { width: 100%; height: 100%; object-fit: cover; transition: transform .45s var(--ease), filter .3s; }
+  .card:hover .pic img { transform: scale(1.06); filter: brightness(.7); }
+  .card .play { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity .25s; }
+  .card .play span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--acc); color: #fff; transform: scale(.8); transition: transform .25s var(--ease); box-shadow: 0 8px 24px -6px rgba(34, 197, 94, .8); }
+  .card:hover .play, .card:focus-visible .play { opacity: 1; }
+  .card:hover .play span { transform: none; }
+  .b-tl, .b-bl, .b-br { position: absolute; font-size: 10.5px; font-weight: 700; line-height: 1; padding: 4px 6px; border-radius: 5px; }
+  .b-tl { top: 7px; left: 7px; background: var(--gold); color: #1a1405; }
+  .b-tl.soon { background: #3b82f6; color: #fff; }
+  .b-tl.hot { background: var(--red); color: #fff; }
+  .b-bl { bottom: 7px; left: 7px; background: rgba(0, 0, 0, .72); color: #fff; }
+  .b-br { bottom: 7px; right: 7px; background: var(--acc); color: #fff; }
+  .card h3 { margin: 10px 0 2px; font-size: 14px; font-weight: 600; color: #e5e7eb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s; }
+  .card:hover h3 { color: var(--acc); }
+  .card p { margin: 0; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Top 10: số thứ hạng lớn bên trái poster */
+  .rank-rail { grid-auto-columns: 236px; }
+  .rank { display: grid; grid-template-columns: 70px 1fr; align-items: end; }
+  .rank .no { font-size: 118px; line-height: .78; font-weight: 900; letter-spacing: -.06em; color: var(--bg); -webkit-text-stroke: 2px rgba(255, 255, 255, .45); margin-right: -14px; position: relative; z-index: 1; transition: -webkit-text-stroke-color .25s; }
+  .rank:hover .no { -webkit-text-stroke-color: var(--acc); }
+  .rank .card h3 { margin-top: 8px; }
+
+  /* Băng chuyền phim chiếu rạp: thẻ ngang 16:9 + poster nhỏ chồng góc */
+  .wide-rail { grid-auto-columns: minmax(330px, calc((100% - 60px) / 4)); }
+  .wide { display: block; }
+  .wide .bdp { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: var(--card); }
+  .wide .bdp img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease); }
+  .wide:hover .bdp img { transform: scale(1.05); }
+  .wide .bdp::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(11, 13, 18, .85), transparent 55%); }
+  .wide .row3 { display: grid; grid-template-columns: 70px 1fr; gap: 12px; margin-top: -46px; padding: 0 12px; position: relative; z-index: 1; }
+  .wide .mini { aspect-ratio: 2 / 3; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 24px -8px rgba(0, 0, 0, .9), 0 0 0 1px rgba(255, 255, 255, .12); }
+  .wide .mini img { width: 100%; height: 100%; object-fit: cover; }
+  .wide .txt { padding-top: 50px; min-width: 0; }
+  .wide h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wide:hover h3 { color: var(--acc); }
+  .wide small { display: block; font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wide .chips2 { display: flex; gap: 6px; margin-top: 6px; }
+  .chips2 span { font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: rgba(255, 255, 255, .1); color: rgba(255, 255, 255, .8); }
+
+  /* Ô chủ đề (thể loại) */
+  .topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; }
+  .topic { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 118px; padding: 16px 18px; border-radius: 14px; overflow: hidden; color: #fff; background: linear-gradient(135deg, var(--c1), var(--c2)); transition: transform .25s var(--ease); }
+  .topic:hover { transform: translateY(-4px); }
+  .topic b { font-size: 19px; font-weight: 800; letter-spacing: -.01em; }
+  .topic small { font-size: 12.5px; opacity: .85; }
+  .topic::after { content: "›"; position: absolute; right: 16px; top: 10px; font-size: 26px; opacity: .6; }
+
+  /* ---------- Khám phá: bộ lọc + chia trang ---------- */
+  .filters { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 26px; }
+  .filters label { margin: 0; font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .filters select, .filters input { background: var(--bg-2); color: var(--white); border: 1px solid var(--line); border-radius: 9px; height: 36px; padding: 0 10px; font: inherit; font-size: 13.5px; width: auto; }
+  .seg { display: inline-flex; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+  .seg a { padding: 6px 12px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .seg a.on { background: var(--acc); color: #fff; }
+  .result-n { margin-left: auto; font-size: 13px; color: var(--muted); }
+  .pager { display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 36px; flex-wrap: wrap; }
+  .pager a, .pager span { min-width: 40px; height: 40px; display: grid; place-items: center; padding: 0 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-weight: 600; font-size: 14px; color: rgba(255, 255, 255, .8); transition: border-color .2s, color .2s; }
+  .pager a:hover { border-color: var(--acc); color: var(--acc); }
+  .pager .on { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .pager .off { opacity: .35; pointer-events: none; }
+  .pager .gap3 { background: none; border: 0; min-width: 20px; }
+
+  /* ---------- Trang chi tiết phim ---------- */
+  .dt-hero { position: relative; height: min(62vh, 560px); min-height: 380px; margin-left: calc(-1 * var(--side)); overflow: hidden; }
+  .dt-hero img { width: 100%; height: 100%; object-fit: cover; }
+  .dt-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg) 0%, rgba(11, 13, 18, .55) 45%, rgba(11, 13, 18, .35) 100%); }
+  .dt-head { position: relative; z-index: 2; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: end; margin-top: -230px; padding: 0 28px 0 calc(var(--gut) + 18px); }
+  .dt-head .pic { aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .9), 0 0 0 1px rgba(255, 255, 255, .1); }
+  .dt-head .pic img { width: 100%; height: 100%; object-fit: cover; }
+  .dt-badges { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 12px; font-weight: 700; }
+  .agebox { padding: 2px 7px; border-radius: 4px; background: var(--acc); color: #fff; }
+  .yearbox { padding: 2px 7px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .4); color: #fff; }
+  .dt-head h1 { margin: 0; font-size: clamp(30px, 3.6vw, 46px); line-height: 1.08; font-weight: 800; letter-spacing: -.025em; color: var(--white); }
+  .dt-sub { margin: 4px 0 6px; color: var(--muted); font-size: 15px; font-style: italic; }
+  .dt-lines { font-size: 13px; color: rgba(255, 255, 255, .65); display: grid; gap: 3px; margin-bottom: 16px; }
+  .dt-lines b { color: rgba(255, 255, 255, .45); font-weight: 500; margin-right: 6px; }
+  .dt-acts { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn-g { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 22px; border-radius: 8px; background: var(--acc); color: #fff; font-weight: 800; font-size: 14px; letter-spacing: .02em; transition: background .2s, transform .15s; }
+  .btn-g:hover { background: #2ad468; }
+  .btn-g:active { transform: scale(.97); }
+  .btn-d { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 8px; background: rgba(255, 255, 255, .1); color: #fff; font-weight: 700; font-size: 14px; transition: background .2s; }
+  .btn-d:hover { background: rgba(255, 255, 255, .18); }
+  .btn-s { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 12.5px; color: rgba(255, 255, 255, .75); transition: border-color .2s, color .2s; }
+  .btn-s:hover { border-color: var(--line-2); color: #fff; }
+  .btn-s[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); }
+  .dt-body { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 36px; padding: 40px 28px 0 calc(var(--gut) + 18px); align-items: start; }
+  .dt-body > *, .dt-head > *, .booking > * { min-width: 0; }
+  .dt-left h4 { margin: 0 0 10px; font-size: 13px; font-weight: 800; letter-spacing: .04em; color: var(--white); display: flex; align-items: center; gap: 8px; }
+  .dt-left h4::before { content: ""; width: 3px; height: 15px; border-radius: 2px; background: var(--acc); }
+  .dt-left section { padding-bottom: 22px; margin-bottom: 22px; border-bottom: 1px solid var(--line); }
+  .dt-left p { margin: 0; font-size: 14px; color: rgba(255, 255, 255, .75); line-height: 1.7; }
+  .people { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 8px; }
+  .person { text-align: center; font-size: 11.5px; color: rgba(255, 255, 255, .75); }
+  .person i { display: grid; place-items: center; width: 54px; height: 54px; margin: 0 auto 6px; border-radius: 50%; font-style: normal; font-weight: 800; font-size: 17px; color: #fff; }
+  .chipset { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chipset a { font-size: 11px; font-weight: 700; padding: 5px 9px; border-radius: 5px; background: rgba(255, 255, 255, .08); color: rgba(255, 255, 255, .8); text-transform: uppercase; letter-spacing: .02em; transition: background .2s, color .2s; }
+  .chipset a:hover { background: var(--acc-soft); color: var(--acc); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; font-size: 13.5px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; text-align: right; color: var(--white); font-weight: 600; }
+  .tabs { display: flex; gap: 26px; border-bottom: 1px solid var(--line); margin-bottom: 22px; overflow-x: auto; scrollbar-width: none; }
+  .tabs button { position: relative; padding: 0 0 12px; font-size: 14.5px; font-weight: 600; color: var(--muted); white-space: nowrap; display: flex; align-items: center; gap: 7px; transition: color .2s; }
+  .tabs button:hover { color: var(--white); }
+  .tabs button[aria-selected="true"] { color: var(--acc); }
+  .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--acc); }
+  .tabpane[hidden] { display: none; }
+  .rate-box { display: grid; grid-template-columns: auto 1fr; gap: 26px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .rate-big { text-align: center; }
+  .rate-big b { display: block; font-size: 44px; font-weight: 900; color: var(--white); letter-spacing: -.03em; line-height: 1; }
+  .rate-big small { color: var(--muted); font-size: 12px; }
+  .stars { display: flex; gap: 4px; margin-top: 10px; }
+  .stars button { width: 34px; height: 34px; color: rgba(255, 255, 255, .25); transition: color .15s, transform .15s; }
+  .stars button.on, .stars button:hover { color: var(--gold); }
+  .stars button:active { transform: scale(.9); }
+  .hotbar { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; margin-top: 6px; }
+  .hotbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--acc), var(--gold)); border-radius: inherit; }
+
+  /* ---------- Lịch chiếu ---------- */
+  .days { display: flex; gap: 8px; margin: 0 0 20px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+  .days button { flex: none; display: grid; justify-items: center; min-width: 78px; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 10px; padding: 7px 12px; font-weight: 600; font-size: 12px; line-height: 1.35; transition: border-color .2s, background .2s, color .2s; }
+  .days button b { font-size: 19px; color: var(--white); font-variant-numeric: tabular-nums; }
+  .days button:hover { border-color: var(--line-2); }
+  .days button[aria-selected="true"] { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .movies { display: grid; gap: 14px; }
+  .movie { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; transition: border-color .2s; }
+  .movie:hover { border-color: var(--line-2); }
+  .movie .pic { aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; }
+  .movie .pic img { width: 100%; height: 100%; object-fit: cover; }
+  .movie h3 { margin: 2px 0 6px; font-size: 18px; color: var(--white); }
+  .movie h3 a:hover { color: var(--acc); }
+  .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
   .times { display: flex; flex-wrap: wrap; gap: 10px; }
-  .time { min-width: 120px; text-align: left; border: 1px solid var(--line); background: var(--bg-2); color: var(--ink); border-radius: 10px; padding: 8px 14px; text-decoration: none; transition: border-color .15s, transform .15s; }
-  .time:hover { border-color: var(--red); transform: translateY(-1px); }
-  .time b { font-size: 18px; display: block; }
-  .time small { color: var(--muted); font-size: 12px; }
-  .time.full { opacity: .45; pointer-events: none; }
+  .time { min-width: 112px; text-align: left; border: 1px solid var(--line); background: var(--bg-2); color: var(--white); border-radius: 10px; padding: 8px 13px; transition: border-color .2s, transform .2s var(--ease), background .2s; }
+  .time:hover { border-color: var(--acc); background: var(--acc-soft); transform: translateY(-2px); }
+  .time:active { transform: scale(.98); }
+  .time b { font-size: 18px; display: block; font-variant-numeric: tabular-nums; }
+  .time small { display: block; color: var(--muted); font-size: 11.5px; }
+  .time.full { opacity: .4; pointer-events: none; }
   .time .left { color: var(--ok); }
   .time .left.low { color: var(--warn); }
+  .room-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 14px; align-items: start; padding: 14px 0; border-top: 1px solid var(--line); }
+  .room-row:first-child { border-top: 0; padding-top: 0; }
+  .room-row h3 { margin: 9px 0 0; font-size: 14px; color: rgba(255, 255, 255, .75); font-weight: 600; }
+  .note { display: flex; gap: 14px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; font-size: 14px; }
+  .note b { color: var(--white); }
 
-  .days { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 18px; }
-  .days button { border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); border-radius: 999px; padding: 7px 14px; font-weight: 600; }
-  .days button[aria-selected="true"] { background: var(--red); border-color: var(--red); color: #fff; }
-  .qr { background: #fff; border-radius: 6px; padding: 3px; width: 92px; height: 92px; margin-top: 6px; }
-  .qr svg { width: 100%; height: 100%; display: block; }
-  .lookup2 { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-bottom: 8px; max-width: 760px; }
-  .lookup2 .btn { width: auto; margin: 0; padding: 0 18px; font-size: 14px; }
-  .back { display: inline-block; margin-bottom: 14px; color: var(--muted); text-decoration: none; }
-  .back:hover { color: var(--ink); }
-  .booking { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
-  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
-  .screen { height: 34px; margin: 4px auto 26px; max-width: 520px; border-top: 4px solid #d8d0e0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; text-align: center; padding-top: 8px; font-size: 12px; letter-spacing: 4px; color: var(--muted); box-shadow: 0 -14px 30px -18px rgba(255, 255, 255, .45); }
+  /* ---------- Chọn ghế & thanh toán ---------- */
+  .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 16px; color: var(--muted); font-weight: 600; font-size: 13.5px; }
+  .back:hover { color: var(--acc); }
+  .st-head { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; }
+  .st-head .pic { width: 60px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; flex: none; }
+  .st-head .pic img { width: 100%; height: 100%; object-fit: cover; }
+  .st-head h1 { font-size: clamp(22px, 2.6vw, 30px); margin: 0 0 4px; color: var(--white); letter-spacing: -.02em; }
+  .st-head .meta { margin: 0; }
+  .steps { display: flex; gap: 6px 18px; list-style: none; margin: 0 0 22px; padding: 0; font-size: 13px; color: var(--dim); counter-reset: st; flex-wrap: wrap; }
+  .steps li { display: flex; align-items: center; gap: 8px; }
+  .steps li::before { counter-increment: st; content: counter(st); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-2); font-weight: 700; font-size: 12px; }
+  .steps li.on { color: var(--white); font-weight: 600; }
+  .steps li.on::before { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .booking { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; align-items: start; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  .sum { position: sticky; top: calc(var(--head) + 18px); }
+  .screen { position: relative; height: 46px; margin: 0 auto 30px; max-width: 560px; text-align: center; font-size: 11px; letter-spacing: .3em; color: var(--muted); padding-top: 18px; }
+  .screen::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 14px; border-top: 3px solid var(--acc); border-radius: 50% 50% 0 0 / 100% 100% 0 0; filter: drop-shadow(0 -6px 14px rgba(34, 197, 94, .6)); }
+  .screen::after { content: ""; position: absolute; left: 8%; right: 8%; top: 4px; height: 60px; background: radial-gradient(60% 100% at 50% 0%, rgba(34, 197, 94, .12), transparent 70%); pointer-events: none; }
   /* Sơ đồ ghế cuộn ngang trên màn hình hẹp thay vì thu ghế quá nhỏ */
-  .seats { display: grid; gap: 8px; justify-content: safe center; overflow-x: auto; padding: 4px 2px 8px; }
+  .seats { display: grid; gap: 9px; justify-content: safe center; overflow-x: auto; padding: 4px 2px 8px; }
   .row { display: flex; gap: 7px; align-items: center; flex: none; }
-  .row .lbl { width: 18px; color: var(--muted); font-size: 12px; text-align: center; flex: none; }
-  .gap { width: 16px; flex: none; }
-  .seat { width: 34px; height: 30px; flex: none; border-radius: 7px 7px 4px 4px; border: 1px solid transparent; background: var(--seat); color: #e4dcea; font-size: 11px; font-weight: 600; padding: 0; transition: background .12s, transform .12s; }
+  .row .lbl { width: 18px; color: var(--dim); font-size: 12px; font-weight: 600; text-align: center; flex: none; }
+  .gap { width: 22px; flex: none; }
+  .seat { width: 36px; height: 32px; flex: none; border-radius: 9px 9px 5px 5px; border: 1px solid transparent; background: var(--seat); color: #d6dbe4; font-size: 11.5px; font-weight: 600; padding: 0; transition: background .15s, transform .15s var(--ease), box-shadow .15s; font-variant-numeric: tabular-nums; }
   .seat.vip { background: var(--seat-vip); color: #ffe6b8; }
-  .seat:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--red); }
-  .seat.sel { background: var(--red); color: #fff; box-shadow: 0 0 0 2px #fff inset; }
+  .seat:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--acc); }
+  .seat:active:not(:disabled) { transform: scale(.94); }
+  .seat.sel { background: var(--acc); color: #fff; box-shadow: 0 0 0 2px #fff inset, 0 6px 16px -6px rgba(34, 197, 94, .8); }
   /* Ghế đã bán: nền tối + dấu ✕ + viền nét đứt -> không chỉ phân biệt bằng màu */
-  .seat.sold { background: var(--seat-sold); color: #6f6679; border: 1px dashed #3e3746; font-size: 13px; }
+  .seat.sold { background: var(--seat-sold); color: #4b5260; border: 1px dashed #2c323d; font-size: 13px; }
   /* Ghế đang được người khác giữ để thanh toán: sọc chéo + ⏳ */
-  .seat.held { background: repeating-linear-gradient(135deg, #2a2431 0 4px, #1f1b25 4px 8px); color: #a59bae; border: 1px dashed #4b4356; font-size: 12px; }
+  .seat.held { background: repeating-linear-gradient(135deg, #232833 0 4px, #191d25 4px 8px); color: #8b93a1; border: 1px dashed #3a414d; font-size: 12px; }
   .seat.flash { animation: flash 1.2s ease-out; }
   @keyframes flash { 0% { background: var(--gold); color: #000; } 100% { background: var(--seat-sold); } }
-  .legend { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 18px; font-size: 13px; color: var(--muted); }
-  .legend i { display: inline-grid; place-items: center; width: 18px; height: 16px; border-radius: 4px 4px 2px 2px; vertical-align: -3px; margin-right: 6px; font-style: normal; font-size: 10px; }
-  .live { font-size: 12.5px; color: var(--muted); text-align: center; margin-top: 10px; }
-
-  .sum h3 { margin: 0 0 2px; font-size: 19px; }
-  .sum dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0; font-size: 14px; }
+  .legend { display: flex; gap: 10px 20px; flex-wrap: wrap; justify-content: center; margin-top: 22px; font-size: 12.5px; color: var(--muted); }
+  .legend i { display: inline-grid; place-items: center; width: 20px; height: 17px; border-radius: 5px 5px 3px 3px; vertical-align: -3px; margin-right: 7px; font-style: normal; font-size: 10px; }
+  .live { font-size: 12.5px; color: var(--muted); text-align: center; margin-top: 12px; }
+  .sum-film { display: flex; gap: 14px; align-items: center; }
+  .sum-film .pic { width: 62px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; flex: none; }
+  .sum-film .pic img { width: 100%; height: 100%; object-fit: cover; }
+  .sum h3 { margin: 0 0 2px; font-size: 17px; color: var(--white); }
+  .sum dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 18px 0 14px; font-size: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
   .sum dt { color: var(--muted); }
   .sum dd { margin: 0; text-align: right; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-  .chip { background: var(--red); color: #fff; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 6px; }
-  .total { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px dashed var(--line); padding-top: 12px; margin-top: 4px; }
-  .total b { font-size: 24px; color: var(--gold); }
-  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
-  input { width: 100%; background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); border-radius: 9px; padding: 10px 12px; font: inherit; }
-  input:focus { outline: none; border-color: var(--red); }
+  .chip { background: var(--acc); color: #fff; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 6px; }
+  .total { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px dashed var(--line-2); padding-top: 14px; margin-top: 4px; }
+  .total b { font-size: 26px; color: var(--white); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 16px 0 6px; font-weight: 500; }
+  input { width: 100%; background: var(--bg-2); border: 1px solid var(--line); color: var(--white); border-radius: 10px; padding: 11px 13px; font: inherit; transition: border-color .2s, box-shadow .2s; }
+  input:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 3px rgba(34, 197, 94, .18); }
   input[aria-invalid="true"] { border-color: var(--warn); }
   .field-err { font-size: 12.5px; color: var(--warn); margin-top: 4px; min-height: 0; }
-  .btn { width: 100%; margin-top: 16px; border: 0; border-radius: 10px; padding: 13px; font-weight: 700; font-size: 16px; background: var(--red); color: #fff; }
-  .btn:hover:not(:disabled) { background: #f05a5f; }
-  .btn:disabled { background: #4a2a2d; color: #b9a2a4; }
-  .btn.ghost { background: var(--bg-2); border: 1px solid var(--line); color: var(--ink); }
+  .btn { display: inline-block; text-align: center; width: 100%; margin-top: 18px; border: 0; border-radius: 12px; padding: 14px; font-weight: 700; font-size: 15.5px; background: var(--acc); color: #fff; transition: background .2s, transform .15s var(--ease); box-shadow: 0 10px 26px -12px rgba(34, 197, 94, .75); }
+  .btn:hover:not(:disabled) { background: #2ad468; }
+  .btn:active:not(:disabled) { transform: translateY(1px) scale(.99); }
+  .btn:disabled { background: #1f3326; color: #7d9785; box-shadow: none; }
+  .btn.ghost { background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: var(--white); box-shadow: none; }
+  .btn.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
   .btn.warn { background: var(--warn); color: #1d1206; }
-  .countdown { font-size: 22px; font-weight: 800; text-align: center; padding: 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); margin: 6px 0 12px; font-variant-numeric: tabular-nums; }
+  .countdown { font-size: 22px; font-weight: 800; text-align: center; padding: 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); margin: 6px 0 14px; font-variant-numeric: tabular-nums; }
   .countdown.low { color: var(--warn); border-color: var(--warn); }
-  .facts { font-size: 12.5px; color: var(--muted); background: var(--bg-2); border: 1px dashed var(--line); border-radius: 8px; padding: 7px 11px; margin: -4px 0 12px; }
-  .co-list { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; margin: 0 0 12px; font-size: 14px; }
+  .facts { font-size: 12.5px; color: var(--muted); background: var(--card); border: 1px dashed var(--line-2); border-radius: 8px; padding: 7px 11px; margin: -4px 0 12px; }
+  .co-list { display: grid; grid-template-columns: 1fr auto; gap: 7px 14px; margin: 0 0 14px; font-size: 14px; }
   .co-list dt { color: var(--muted); }
-  .co-list dd { margin: 0; text-align: right; }
-  .co-list .co-total { border-top: 1px dashed var(--line); padding-top: 8px; color: var(--ink); font-weight: 700; }
-  .co-list dd.co-total { color: var(--gold); font-size: 18px; }
-  .paymethods { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 10px; margin: 0; }
+  .co-list dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .co-list .co-total { border-top: 1px dashed var(--line-2); padding-top: 9px; color: var(--white); font-weight: 700; }
+  .co-list dd.co-total { font-size: 19px; color: var(--acc); }
+  .paymethods { border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px 10px; margin: 0; }
   .paymethods legend { color: var(--muted); font-size: 13px; padding: 0 6px; }
-  .paymethods label { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 14.5px; margin: 6px 0; cursor: pointer; }
-  .paymethods input { width: auto; accent-color: var(--red); }
-  .hint { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
-  .notice { font-size: 14px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
+  .paymethods label { display: flex; align-items: center; gap: 10px; color: var(--white); font-size: 14.5px; margin: 7px 0; cursor: pointer; }
+  .paymethods input { width: auto; accent-color: var(--acc); box-shadow: none; }
+  .hint { font-size: 12.5px; color: var(--muted); margin-top: 12px; }
+  .notice { font-size: 14px; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
   .notice.warn { border-color: var(--warn); }
-  .msg { margin-top: 12px; font-size: 14px; border-radius: 9px; padding: 9px 12px; display: none; }
+  .msg { margin-top: 12px; font-size: 14px; border-radius: 10px; padding: 10px 13px; display: none; }
   .msg.show { display: block; }
   .msg.err { background: #3a1517; color: #ffc2c4; }
   .msg.warn { background: #3a2414; color: #ffd9a8; }
-  .msg.ok { background: #14301f; color: #b6f0cb; }
+  .msg.ok { background: #12301e; color: #b6f0cb; }
 
-  .tickets { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
-  .ticket { display: grid; grid-template-columns: minmax(0, 1fr) 120px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-  .ticket .main { padding: 16px 18px; }
-  .ticket h3 { margin: 0 0 4px; font-size: 18px; }
-  .ticket .stub { border-left: 2px dashed var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: var(--bg-2); position: relative; }
-  .ticket .stub b { font-size: 26px; color: var(--gold); }
+  /* ---------- Vé ---------- */
+  .tickets { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  .ticket { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 128px; background: linear-gradient(135deg, var(--card-2), var(--card)); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .ticket::before, .ticket::after { content: ""; position: absolute; right: 118px; width: 20px; height: 20px; border-radius: 50%; background: var(--bg); }
+  .ticket::before { top: -10px; } .ticket::after { bottom: -10px; }
+  .modal .ticket::before, .modal .ticket::after { background: var(--bg-2); }
+  .ticket .main { padding: 18px 20px; min-width: 0; }
+  .ticket h3 { margin: 0 0 3px; font-size: 18px; color: var(--white); }
+  .ticket .stub { border-left: 2px dashed var(--line-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 10px 0; }
+  .ticket .stub b { font-size: 28px; color: var(--acc); letter-spacing: -.02em; }
   .ticket .stub small { color: var(--muted); font-size: 11px; }
-  .ticket .row2 { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 4px 20px; font-size: 13px; margin-top: 8px; }
+  .ticket .row2 { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 4px 22px; font-size: 13px; margin-top: 10px; }
   .ticket .row2 span { color: var(--muted); display: block; font-size: 11.5px; }
-  .code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: var(--muted); margin-top: 10px; word-break: break-all; }
-  .badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-top: 8px; }
-  .badge.ok { background: #14301f; color: #8fe3b0; }
-  .badge.wait { background: #2d2734; color: var(--muted); }
+  .qr { background: #fff; border-radius: 8px; padding: 4px; width: 92px; height: 92px; margin-top: 6px; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .code { font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--dim); margin-top: 12px; word-break: break-all; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 6px; margin-top: 10px; }
+  .badge.ok { background: #12301e; color: #8fe3b0; }
+  .badge.wait { background: #232833; color: var(--muted); }
   .badge.bad { background: #3a1517; color: #ffc2c4; }
-  .lookup { display: flex; gap: 10px; margin-bottom: 22px; max-width: 640px; }
-  .lookup .btn { width: auto; margin: 0; padding: 0 18px; font-size: 14px; }
-  .empty { text-align: center; padding: 50px 20px; color: var(--muted); background: var(--card); border: 1px dashed var(--line); border-radius: var(--radius); }
-  .empty .btn { width: auto; display: inline-block; padding: 10px 22px; text-decoration: none; }
+  .lookup-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; margin: 18px 0 30px; max-width: 900px; }
+  .lookup-card h2 { font-size: 17px; margin: 0 0 4px; color: var(--white); }
+  .lookup-card p { margin: 0 0 14px; font-size: 14px; }
+  .lookup2 { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; }
+  .lookup2 .btn { width: auto; margin: 0; padding: 0 22px; font-size: 14px; }
+  .empty { text-align: center; padding: 56px 20px; color: var(--muted); background: var(--card); border: 1px dashed var(--line-2); border-radius: 16px; }
+  .empty .btn { width: auto; display: inline-block; padding: 11px 24px; }
+  .empty .ico { width: 44px; height: 44px; margin: 0 auto 12px; color: var(--dim); }
+  .page-t { font-size: 30px; font-weight: 800; letter-spacing: -.02em; color: var(--white); margin: 0 0 6px; }
 
-  .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .7); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+  /* ---------- Chân trang ---------- */
+  footer { margin-left: var(--side); border-top: 1px solid var(--line); background: #080a0e; color: var(--muted); font-size: 13.5px; }
+  .foot { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 28px; padding: 40px 28px 28px var(--gut); }
+  .foot h4 { margin: 0 0 12px; color: var(--white); font-size: 14px; }
+  .foot p { margin: 12px 0 0; max-width: 44ch; line-height: 1.65; }
+  .foot ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .foot a:hover { color: var(--acc); }
+  .foot-bottom { border-top: 1px solid var(--line); padding: 14px 28px 14px var(--gut); display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; font-size: 12.5px; color: var(--dim); }
+  #footStat { display: none; }
+  body.demo #footStat { display: inline; }
+
+  /* ---------- Thanh tab dưới đáy (điện thoại) ---------- */
+  .tabbar { display: none; }
+
+  /* ---------- Hộp thoại, thông báo, khung chờ ---------- */
+  .modal { position: fixed; inset: 0; background: rgba(3, 5, 8, .75); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: var(--z-modal); padding: 16px; }
   .modal.show { display: flex; }
-  .modal .box { width: min(560px, 100%); max-height: 90vh; overflow: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
-  .modal h2 { display: flex; align-items: center; gap: 10px; }
+  .modal .box { width: min(580px, 100%); max-height: 90dvh; overflow: auto; background: var(--bg-2); border: 1px solid var(--line); border-radius: 20px; padding: 26px; box-shadow: 0 40px 80px -30px rgba(0, 0, 0, .9); animation: pop .3s var(--ease); }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+  .modal h2 { display: flex; align-items: center; gap: 10px; color: var(--white); margin-top: 0; }
   .modal .tickets { grid-template-columns: 1fr; }
-  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: #2b2431; border: 1px solid var(--line); color: var(--ink); padding: 11px 18px; border-radius: 10px; opacity: 0; transition: .25s; z-index: 30; max-width: calc(100% - 32px); pointer-events: none; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: #1b202b; border: 1px solid var(--line-2); color: var(--white); padding: 11px 18px; border-radius: 12px; opacity: 0; transition: .3s var(--ease); z-index: var(--z-toast); max-width: calc(100% - 32px); pointer-events: none; box-shadow: 0 16px 40px -16px rgba(0, 0, 0, .8); }
   .toast.show { opacity: 1; transform: translateX(-50%); }
-  .skeleton { height: 220px; border-radius: var(--radius); background: linear-gradient(90deg, var(--card), var(--bg-2), var(--card)); background-size: 200% 100%; animation: sk 1.2s infinite linear; }
+  .skeleton { height: 220px; border-radius: 14px; background: linear-gradient(90deg, var(--card), var(--card-2), var(--card)); background-size: 200% 100%; animation: sk 1.3s infinite linear; }
+  .skeleton.poster { height: auto; aspect-ratio: 2 / 3; border-radius: 8px; }
   @keyframes sk { to { background-position: -200% 0; } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
-  @media (max-width: 900px) {
-    .booking { grid-template-columns: 1fr; }
-    .server .host { display: none; }
+  .topnav button { white-space: nowrap; }
+  @media (max-width: 1440px) {
+    .search { width: 230px; }
+    .topnav .dd:last-child { display: none; }
+    .quick small { display: none; }
   }
-  @media (max-width: 640px) {
-    .bar { gap: 10px; padding: 10px 16px; flex-wrap: wrap; }
-    main { padding: 18px 16px 40px; }
-    .movie { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; padding: 12px; }
-    .poster { font-size: 13px; padding: 8px; }
-    .poster small { display: none; }
-    .movie p { display: none; }
-    .time { min-width: 0; padding: 6px 10px; }
-    .panel { padding: 14px 10px; }
-    /* Ghế vẫn đủ lớn để chạm (≈ 32 px); sơ đồ cuộn ngang nếu không vừa */
+  @media (max-width: 1280px) { .quick { display: none; } }
+  @media (max-width: 1180px) {
+    .topnav, .quick { display: none; }
+    .search { width: 240px; }
+    .dt-body { grid-template-columns: 300px minmax(0, 1fr); }
+    .booking { grid-template-columns: minmax(0, 1fr) 320px; }
+  }
+  @media (max-width: 900px) {
+    :root { --side: 0px; --head: 56px; --gut: 16px; }
+    header { gap: 10px; padding: 0 12px 0 16px; }
+    .side { display: none; }
+    .search { display: none; position: fixed; top: var(--head); left: 0; right: 0; width: auto; padding: 10px 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+    .search > svg { left: 25px; top: 21px; }
+    .search kbd { display: none; }
+    .search .suggest { left: 12px; right: 12px; }
+    body.searching .search { display: block; }
+    .search-btn { display: grid; }
+    .me span.lbl { display: none; }
+    .me { padding: 0 12px; }
+    .server .host { display: none; }
+    .page, .sec { padding-left: 16px; padding-right: 16px; }
+    .hero { height: 560px; }
+    .hero-c { left: 20px; right: 20px; width: auto; bottom: 90px; }
+    .slide .art { display: none; }
+    .slide::before { background: linear-gradient(0deg, var(--bg) 8%, rgba(11, 13, 18, .55) 60%, rgba(11, 13, 18, .25)); }
+    .dots { right: auto; left: 20px; bottom: 56px; }
+    .hero-t { font-size: 40px; }
+    .sec-h h2 { font-size: 21px; }
+    .sec-h .nav2 .arrow { display: none; }
+    .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 12px; }
+    .rail { grid-auto-columns: 140px; gap: 12px; }
+    .rank-rail { grid-auto-columns: 180px; }
+    .rank { grid-template-columns: 50px 1fr; }
+    .rank .no { font-size: 86px; }
+    .wide-rail { grid-auto-columns: 82%; }
+    .dt-hero { height: 300px; min-height: 0; }
+    .dt-head { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; margin-top: -120px; padding: 0 16px; align-items: start; }
+    .dt-acts .btn-g, .dt-acts .btn-d { height: 40px; padding: 0 14px; font-size: 13px; }
+    .dt-head h1 { font-size: 25px; }
+    .dt-body { grid-template-columns: 1fr; padding: 28px 16px 0; }
+    .booking { grid-template-columns: 1fr; }
+    .sum { position: static; }
+    .panel { padding: 16px 10px; }
+    .sum { padding: 18px 16px; }
     .seat { width: 32px; height: 32px; font-size: 11px; }
-    .row { gap: 5px; }
-    .row .lbl { width: 14px; font-size: 11px; }
-    .gap { width: 10px; }
+    .row { gap: 5px; } .row .lbl { width: 14px; font-size: 11px; } .gap { width: 12px; }
     .legend { gap: 6px 14px; font-size: 12px; }
+    .movie { grid-template-columns: 72px minmax(0, 1fr); gap: 14px; padding: 12px; }
+    .time { min-width: 0; padding: 7px 11px; }
+    .room-row { grid-template-columns: 1fr; gap: 6px; } .room-row h3 { margin: 0; }
     .tickets { grid-template-columns: 1fr; }
-    .lookup { flex-direction: column; }
-    .lookup2 { grid-template-columns: 1fr; }
-    .lookup2 .btn { padding: 11px; }
-    .lookup .btn { padding: 11px; }
-    h1 { font-size: 24px; }
+    .ticket { grid-template-columns: minmax(0, 1fr) 112px; } .ticket::before, .ticket::after { right: 102px; }
+    .lookup2 { grid-template-columns: 1fr; } .lookup2 .btn { padding: 12px; }
+    .foot { grid-template-columns: 1fr 1fr; padding: 30px 16px 20px; } .foot > :first-child { grid-column: 1 / -1; }
+    .foot-bottom { padding: 14px 16px 84px; }
+    main { padding-bottom: 90px; }
+    .alert > div { padding-left: 16px; }
+    .result-n { margin-left: 0; width: 100%; }
+    .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: var(--z-header); height: 62px; border-radius: 999px; background: rgba(21, 25, 34, .92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); padding: 6px; box-shadow: 0 16px 40px -10px rgba(0, 0, 0, .8); }
+    .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 999px; font-size: 10.5px; color: rgba(255, 255, 255, .55); }
+    .tabbar a .ico { width: 20px; height: 20px; }
+    .tabbar a.active { background: var(--acc); color: #fff; font-weight: 700; }
+    .toast { bottom: 90px; }
+  }
+  @media (max-width: 520px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .logo { font-size: 18px; }
+    .people { grid-template-columns: repeat(3, 1fr); }
   }
 </style>
 </head>
-<body>
-<a class="sr-only" href="#view">Bỏ qua tới nội dung chính</a>
+<body class="at-hero">
+<a class="skip" href="#view">Bỏ qua tới nội dung chính</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 3 8 21M16 3l-2 18"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v12" stroke-dasharray="2 2.5"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.9 7.6-3.8M8.2 13.1l7.6 3.8"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21c-4 0-7-2.7-7-6.6C5 9.6 9.5 8 9.5 3c3 1.5 4.5 4.6 4 7 1-.5 1.8-1.6 2-3 2 1.6 3.5 4.3 3.5 7.4C19 18.3 16 21 12 21z"/></symbol>
+  <symbol id="i-seat" viewBox="0 0 24 24"><path d="M6 11V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5M4 11h16v5H4zM6 16v4M18 16v4"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-4 4.4-6 8-6s6.8 2 8 6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 8l-4 4 4 4M6 12h10"/></symbol>
+</svg>
+
 <header>
-  <div class="bar">
-    <a class="logo" href="#/"><i aria-hidden="true">▶</i>PTIT <span>Cinema</span></a>
-    <nav aria-label="Điều hướng chính">
-      <a href="#/" data-nav="home">Phim đang chiếu</a>
-      <a href="#/ve" data-nav="tickets">Vé của tôi</a>
-    </nav>
-    <div class="grow"></div>
-    <div class="server" title="Máy chủ đã xử lý yêu cầu gần nhất của bạn (qua bộ cân bằng tải)">
-      <span class="dot" id="srvDot"></span><span>Phục vụ bởi <b id="srvNode">…</b><span class="host" id="srvHost"></span></span>
-    </div>
+  <a class="logo" href="#/" aria-label="PTIT Cinema – trang chủ">
+    <svg class="logo-ico" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="9" width="30" height="29" rx="9" fill="#22c55e"/><rect x="2" y="23" width="30" height="15" rx="9" fill="#16a34a" opacity=".55"/><path d="M13.5 17.5l10.5 6.5-10.5 6.5z" fill="#fff"/><path d="M3 15.5c.6-3 3.6-4.6 6.6-3.8 1.8.5 2.8 1.9 2 2.9-1 1.2-3 .3-4.6.9-1.5.6-3.6 1.6-4-0z" fill="#fff"/><path d="M12.5 13.5C13.4 6.5 18.6 2 25 2c4.6 0 8.6 2.6 11.6 7.2l-3 1.6c-1.7-2.4-3.7-3.6-5.8-3.5l4.4 5.4z" fill="#e11d48"/><path d="M25 2c4.6 0 8.6 2.6 11.6 7.2l-3 1.6C31 6.8 28 5 25 4.6z" fill="#9f1239" opacity=".6"/><rect x="10.5" y="10.6" width="25" height="5.4" rx="2.7" fill="#fff" transform="rotate(-7 23 13.3)"/><circle cx="36.6" cy="10" r="3.2" fill="#fff"/></svg><span class="logo-txt"><span class="lw snowy">PTIT</span><span class="lw xmas">CINEMA<svg class="lights" viewBox="0 0 84 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 2 Q 10.5 9 21 3 T 42 3 T 63 3 T 84 2" fill="none" stroke="#3f4a3f" stroke-width="1"/><circle class="b1" cx="7" cy="5.6" r="2" fill="#f43f5e"/><circle class="b2" cx="21" cy="3.6" r="2" fill="#facc15"/><circle class="b1" cx="35" cy="5.6" r="2" fill="#38bdf8"/><circle class="b2" cx="49" cy="3.8" r="2" fill="#4ade80"/><circle class="b1" cx="63" cy="5.4" r="2" fill="#f43f5e"/><circle class="b2" cx="77" cy="4.2" r="2" fill="#facc15"/></svg></span></span><svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </a>
+  <nav class="topnav" aria-label="Danh mục phim">
+    <div class="dd" id="ddGenre"><button type="button" aria-expanded="false" aria-haspopup="true">Thể loại <svg class="ico"><use href="#i-chev"/></svg></button><div class="dd-menu cols" id="menuGenre"></div></div>
+    <div class="dd"><button type="button" aria-expanded="false" aria-haspopup="true">Tình trạng <svg class="ico"><use href="#i-chev"/></svg></button>
+      <div class="dd-menu"><a href="#/kham-pha?status=now">Đang chiếu</a><a href="#/kham-pha?status=soon">Sắp chiếu</a><a href="#/kham-pha?sort=rating">Điểm cao nhất</a><a href="#/kham-pha">Tất cả phim</a></div></div>
+    <div class="dd"><button type="button" aria-expanded="false" aria-haspopup="true">Năm <svg class="ico"><use href="#i-chev"/></svg></button>
+      <div class="dd-menu" id="menuYear"></div></div>
+    <div class="dd"><button type="button" aria-expanded="false" aria-haspopup="true">Xem thêm <svg class="ico"><use href="#i-chev"/></svg></button>
+      <div class="dd-menu"><a href="#/lich-chieu">Lịch chiếu theo ngày</a><a href="#/chu-de">Chủ đề phim</a><a href="#/ve">Vé của tôi</a><a href="#/ve">Tra cứu vé bằng email</a></div></div>
+  </nav>
+  <div class="grow"></div>
+  <a class="quick" href="#/lich-chieu" aria-label="Đặt vé nhanh theo lịch chiếu"><i><svg class="ico sm"><use href="#i-ticket"/></svg></i><span><small>Đặt vé nhanh</small><b>LỊCH CHIẾU</b></span></a>
+  <div class="server" title="Máy chủ đã xử lý yêu cầu gần nhất của bạn (qua bộ cân bằng tải)">
+    <span class="dot" id="srvDot"></span><span>Phục vụ bởi <b id="srvNode">…</b><span class="host" id="srvHost"></span></span>
   </div>
-  <div class="alert" id="alert" role="status" aria-live="polite"><div id="alertText"></div></div>
+  <form class="search" id="searchForm" role="search" autocomplete="off">
+    <svg class="ico"><use href="#i-search"/></svg>
+    <label class="sr-only" for="q">Tìm phim, đạo diễn, diễn viên</label>
+    <input id="q" type="search" placeholder="Tìm kiếm phim, diễn viên..." aria-controls="suggest" aria-autocomplete="list">
+    <kbd aria-hidden="true">/</kbd>
+    <div class="suggest" id="suggest" role="listbox" aria-label="Gợi ý"></div>
+  </form>
+  <button class="search-btn" id="searchBtn" type="button" aria-label="Tìm kiếm"><svg class="ico"><use href="#i-search"/></svg></button>
+  <div class="acct" id="acct">
+    <button class="me" type="button" id="authBtn" aria-haspopup="true" aria-expanded="false"><svg class="ico sm"><use href="#i-user"/></svg><span class="lbl" id="authLbl">Đăng nhập</span></button>
+    <div class="acct-menu" id="acctMenu" role="menu" hidden></div>
+  </div>
+  <a class="me" href="#/ve" id="meBtn"><svg class="ico sm"><use href="#i-ticket"/></svg><span class="lbl">Vé của tôi</span><span class="count" id="meCount" hidden></span></a>
 </header>
+<div class="alert" id="alert" role="status" aria-live="polite"><div id="alertText"></div></div>
+
+<aside class="side" aria-label="Điều hướng chính">
+  <a href="#/" data-nav="home"><svg class="ico"><use href="#i-home"/></svg>Trang chủ</a>
+  <a href="#/kham-pha" data-nav="explore"><svg class="ico"><use href="#i-compass"/></svg>Khám phá</a>
+  <a href="#/chu-de" data-nav="topics"><svg class="ico"><use href="#i-hash"/></svg>Chủ đề</a>
+  <a href="#/lich-chieu" data-nav="schedule"><svg class="ico"><use href="#i-cal"/></svg>Lịch chiếu</a>
+  <a href="#/kham-pha?status=soon" data-nav="soon"><svg class="ico"><use href="#i-clock"/></svg>Sắp chiếu</a>
+  <a href="#/xem-sau" data-nav="later"><svg class="ico"><use href="#i-bookmark"/></svg>Xem sau</a>
+  <a href="#/ve" data-nav="tickets"><svg class="ico"><use href="#i-ticket"/></svg>Vé của tôi</a>
+  <a href="/admin" class="adm-only" hidden><svg class="ico"><use href="#i-shield"/></svg>Quản trị</a>
+</aside>
 
 <main id="view" tabindex="-1"></main>
 
 <footer>
-  <div>
-    <span>PTIT Cinema · Hệ thống đặt vé phân tán — Nhóm Phong · Hưng · Luận</span>
+  <div class="foot">
+    <div>
+      <a class="logo" href="#/" aria-label="PTIT Cinema – trang chủ"><svg class="logo-ico" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="9" width="30" height="29" rx="9" fill="#22c55e"/><rect x="2" y="23" width="30" height="15" rx="9" fill="#16a34a" opacity=".55"/><path d="M13.5 17.5l10.5 6.5-10.5 6.5z" fill="#fff"/><path d="M3 15.5c.6-3 3.6-4.6 6.6-3.8 1.8.5 2.8 1.9 2 2.9-1 1.2-3 .3-4.6.9-1.5.6-3.6 1.6-4-0z" fill="#fff"/><path d="M12.5 13.5C13.4 6.5 18.6 2 25 2c4.6 0 8.6 2.6 11.6 7.2l-3 1.6c-1.7-2.4-3.7-3.6-5.8-3.5l4.4 5.4z" fill="#e11d48"/><path d="M25 2c4.6 0 8.6 2.6 11.6 7.2l-3 1.6C31 6.8 28 5 25 4.6z" fill="#9f1239" opacity=".6"/><rect x="10.5" y="10.6" width="25" height="5.4" rx="2.7" fill="#fff" transform="rotate(-7 23 13.3)"/><circle cx="36.6" cy="10" r="3.2" fill="#fff"/></svg><span class="logo-txt"><span class="lw snowy">PTIT</span><span class="lw xmas">CINEMA<svg class="lights" viewBox="0 0 84 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 2 Q 10.5 9 21 3 T 42 3 T 63 3 T 84 2" fill="none" stroke="#3f4a3f" stroke-width="1"/><circle class="b1" cx="7" cy="5.6" r="2" fill="#f43f5e"/><circle class="b2" cx="21" cy="3.6" r="2" fill="#facc15"/><circle class="b1" cx="35" cy="5.6" r="2" fill="#38bdf8"/><circle class="b2" cx="49" cy="3.8" r="2" fill="#4ade80"/><circle class="b1" cx="63" cy="5.4" r="2" fill="#f43f5e"/><circle class="b2" cx="77" cy="4.2" r="2" fill="#facc15"/></svg></span></span><svg class="flake" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></a>
+      <p>Lịch chiếu cập nhật liên tục, chọn ghế trên sơ đồ trực tiếp và nhận vé QR qua email chỉ trong một phút.</p>
+    </div>
+    <div><h4>Khám phá</h4><ul><li><a href="#/kham-pha?status=now">Phim đang chiếu</a></li><li><a href="#/kham-pha?status=soon">Phim sắp chiếu</a></li><li><a href="#/chu-de">Chủ đề</a></li></ul></div>
+    <div><h4>Đặt vé</h4><ul><li><a href="#/lich-chieu">Lịch chiếu theo ngày</a></li><li><a href="#/ve">Vé của tôi</a></li><li><a href="#/ve">Tra cứu vé</a></li></ul></div>
+    <div><h4>Khi đặt vé</h4><ul><li>Ghế được giữ 5 phút</li><li>Vé QR gửi qua email</li><li>Tối đa 6 ghế mỗi lần</li></ul></div>
+  </div>
+  <div class="foot-bottom">
+    <span>© 2026 PTIT Cinema</span>
     <span id="footStat">2 máy chủ · PostgreSQL nhân bản · RabbitMQ 3 nút</span>
   </div>
 </footer>
+
+<nav class="tabbar" aria-label="Điều hướng nhanh">
+  <a href="#/" data-nav="home"><svg class="ico"><use href="#i-home"/></svg>Trang chủ</a>
+  <a href="#/kham-pha" data-nav="explore"><svg class="ico"><use href="#i-compass"/></svg>Khám phá</a>
+  <a href="#/lich-chieu" data-nav="schedule"><svg class="ico"><use href="#i-cal"/></svg>Lịch chiếu</a>
+  <a href="#/ve" data-nav="tickets"><svg class="ico"><use href="#i-ticket"/></svg>Vé</a>
+</nav>
 
 <div class="modal" id="modal"><div class="box" id="modalBox" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -275,7 +716,6 @@ document.body.classList.toggle('demo', DEMO);
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => Number(n || 0).toLocaleString('vi-VN') + ' đ';
-const meta = (name) => MOVIES[name] || { genre: 'Phim', minutes: 110, age: 'P', tag: 'Phim', colors: ['#444', '#111'], plot: '' };
 const priceCfg = (st) => ({ ...DEFAULT_PRICE, ...Object.fromEntries(Object.entries(st || {}).filter(([k, v]) => k in DEFAULT_PRICE && v)) });
 const isVip = (st, code) => priceCfg(st).vipRows.includes(code[0]);
 const seatPrice = (st, code) => (isVip(st, code) ? priceCfg(st).priceVip : priceCfg(st).priceNormal);
@@ -377,6 +817,7 @@ const store = {
     const old = store.get();
     const fresh = list.filter((t) => !old.some((x) => x.bookingId === t.bookingId));
     try { localStorage.setItem('ptit-cinema-tickets', JSON.stringify([...fresh, ...old].slice(0, 50))); } catch {}
+    if (typeof updateMe === 'function') updateMe();
   },
   profile() { try { return JSON.parse(localStorage.getItem('ptit-cinema-profile') || 'null') || { name: localStorage.getItem('ptit-cinema-name') || '', email: '' }; } catch { return { name: '', email: '' }; } },
   setProfile(p) { try { localStorage.setItem('ptit-cinema-profile', JSON.stringify(p)); } catch {} },
@@ -392,99 +833,684 @@ async function loadShowtimes() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Router theo hash: #/  ·  #/suat/<id>  ·  #/ve
-let pollTimer = null, retryTimer = null;
-function route() {
-  clearTimeout(pollTimer);
-  clearTimeout(retryTimer);
-  if (cur?.es) { cur.es.close(); cur.es = null; }
-  if (checkout && !checkout.paying) cancelCheckout('Đã huỷ giữ ghế.');
-  closeModal(false);
-  const h = location.hash.replace(/^#/, '') || '/';
-  const m = h.match(/^\/suat\/([\w-]+)/);
-  document.querySelectorAll('nav a').forEach((a) => {
-    const on = a.dataset.nav === (h.startsWith('/ve') ? 'tickets' : m ? '' : 'home');
-    a.classList.toggle('active', on);
-    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-  });
-  window.scrollTo(0, 0);
-  if (m) return showtimePage(m[1]);
-  if (h.startsWith('/ve')) return ticketsPage();
-  return homePage();
+// Danh mục phim (GET /films, đã xếp theo độ hot do máy chủ tính). Suất chiếu nối với phim qua tên phim.
+let films = [], filmByTitle = {}, filmById = {}, genresAll = [], filmsAt = 0;
+async function loadFilms(force = false) {
+  if (!force && films.length && Date.now() - filmsAt < 30000) return films;
+  const r = await api('/films');
+  if (r.status === 200 && Array.isArray(r.data?.films) && r.data.films.length) {
+    films = r.data.films;
+    filmsAt = Date.now();
+    genresAll = r.data.genres || [];
+    filmByTitle = Object.fromEntries(films.map((f) => [f.title, f]));
+    filmById = Object.fromEntries(films.map((f) => [f.id, f]));
+    fillMenus();
+  }
+  return films;
 }
-window.addEventListener('hashchange', route);
-const onHome = () => /^\/?$/.test(location.hash.replace(/^#/, ''));
+const posterUrl = (f) => `posters/${encodeURIComponent(f.id)}.svg`;
+const backdropUrl = (f) => `backdrops/${encodeURIComponent(f.id)}.svg`;
+const filmHref = (f) => (f.id ? `#/phim/${encodeURIComponent(f.id)}` : f.firstShow ? `#/suat/${encodeURIComponent(f.firstShow)}` : '#/lich-chieu');
+const yearOf = (f) => (f.releaseDate || '').slice(0, 4);
+const genreList = (f) => String(f.genres || '').split(',').map((s) => s.trim()).filter(Boolean);
+const score = (n) => Number(n || 0).toLocaleString('vi-VN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const ddmmyyyy = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '');
+const ddmm2 = (d) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '');
+const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+const AGE_TEXT = { P: 'Mọi lứa tuổi', T13: 'Từ 13 tuổi trở lên', T16: 'Từ 16 tuổi trở lên', T18: 'Từ 18 tuổi trở lên' };
+const icon = (id, cls = '') => `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 
-function poster(name, big) {
-  const mv = meta(name);
-  return `<div class="poster" aria-hidden="true" style="background:linear-gradient(160deg, ${mv.colors[0]}, ${mv.colors[1]})${big ? ';width:120px;font-size:15px' : ''}">
-    <span class="age">${mv.age}</span><small>${esc(mv.tag)}</small>${esc(name)}</div>`;
+// Thông tin hiển thị của phim theo tên (suất chiếu chỉ mang tên phim); chưa có danh mục thì dùng bảng dự phòng
+function meta(name) {
+  const f = filmByTitle[name];
+  if (f) return { id: f.id, genre: genreList(f).join(' · '), minutes: f.durationMin, age: f.ageRating, tag: f.tagline, colors: String(f.palette).split(','), plot: f.synopsis };
+  return MOVIES[name] || { genre: 'Phim', minutes: 110, age: 'P', tag: 'Phim', colors: ['#444', '#111'], plot: '' };
+}
+function pic(name) {
+  const m = meta(name);
+  return m.id
+    ? `<div class="pic"><img src="posters/${encodeURIComponent(m.id)}.svg" alt=""></div>`
+    : `<div class="pic" style="background:linear-gradient(160deg, ${m.colors[0]}, ${m.colors[1]})"></div>`;
+}
+// Không tải được danh mục (gateway cũ / inventory đang khởi động): dựng tạm từ lịch chiếu
+function derivedFilms(list) {
+  const by = {};
+  list.forEach((s) => (by[s.movieName] ||= []).push(s));
+  return Object.entries(by).map(([title, shows], i) => {
+    const m = meta(title);
+    return { id: null, firstShow: shows[0].id, title, genres: m.genre.replace(/ · /g, ', '), durationMin: m.minutes, ageRating: m.age, tagline: m.tag, synopsis: m.plot, palette: m.colors.join(','), releaseDate: '', rating: 0, nowShowing: true, hotRank: i + 1, availableSeats: shows.reduce((t, s) => t + s.availableSeats, 0) };
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
-let selectedDay = null;
-async function homePage(attempt = 0) {
+// Thẻ phim (poster dọc), thẻ ngang (ảnh nền + poster nhỏ), hàng cuộn, khối có tiêu đề
+function card(f) {
+  const tl = !f.nowShowing ? `<span class="b-tl soon">${esc(ddmm2(f.releaseDate))}</span>`
+    : f.rating ? `<span class="b-tl">★ ${score(f.rating)}</span>` : '';
+  const img = f.id ? `<img src="${posterUrl(f)}" alt="" loading="lazy">`
+    : `<div style="position:absolute;inset:0;background:linear-gradient(160deg, ${String(f.palette).split(',').join(',')})"></div>`;
+  const sub = f.nowShowing ? `${genreList(f)[0] || 'Phim'} · ${f.durationMin} phút` : `Khởi chiếu ${ddmmyyyy(f.releaseDate)}`;
+  return `<a class="card" href="${filmHref(f)}" aria-label="${esc(f.title)}, ${f.nowShowing ? 'đang chiếu' : 'sắp chiếu'}">
+    <div class="pic">${img}${tl}<span class="b-bl">${esc(f.ageRating)}</span>${f.hotRank && f.hotRank <= 10 ? `<span class="b-br">TOP ${f.hotRank}</span>` : ''}
+      <span class="play" aria-hidden="true"><span>${icon('play', 'fill')}</span></span></div>
+    <h3>${esc(f.title)}</h3><p>${esc(sub)}</p></a>`;
+}
+function wideCard(f) {
+  return `<a class="wide" href="${filmHref(f)}" aria-label="${esc(f.title)}">
+    <div class="bdp"><img src="${backdropUrl(f)}" alt="" loading="lazy"></div>
+    <div class="row3"><div class="mini"><img src="${posterUrl(f)}" alt="" loading="lazy"></div>
+      <div class="txt"><h3>${esc(f.title)}</h3><small>${esc(f.tagline)}</small>
+        <div class="chips2"><span>${esc(f.ageRating)}</span><span>${esc(yearOf(f))}</span><span>${f.durationMin} phút</span>${f.rating ? `<span>★ ${score(f.rating)}</span>` : ''}</div></div></div></a>`;
+}
+const railHtml = (list, id) => `<div class="rail" id="${id}">${list.map(card).join('')}</div>`;
+function sec(id, title, href, body, rail = '') {
+  const arrows = rail ? `<button class="arrow" type="button" data-rail="${rail}" data-d="-1" aria-label="Cuộn sang trái">${icon('left')}</button><button class="arrow" type="button" data-rail="${rail}" data-d="1" aria-label="Cuộn sang phải">${icon('right')}</button>` : '';
+  return `<section class="sec" aria-labelledby="${id}"><div class="sec-h"><h2 id="${id}">${href ? `<a href="${href}">${title}</a>${icon('right')}` : title}</h2>
+    <div class="nav2">${arrows}${href ? `<a class="all" href="${href}">Xem tất cả</a>` : ''}</div></div>${body}</section>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.arrow[data-rail]');
+  const r = b && $(b.dataset.rail);
+  if (r) r.scrollBy({ left: Number(b.dataset.d) * r.clientWidth * 0.85 });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Banner lớn: các phim hot nhất, tự chuyển 7 giây/lần (dừng khi rê chuột / đang focus / tab ẩn / giảm chuyển động)
+let heroTimer = null;
+const stopHero = () => { clearInterval(heroTimer); heroTimer = null; };
+function heroHtml(list) {
+  return list.map((f, i) => `<article class="slide${i === 0 ? ' on' : ''}" aria-roledescription="trang chiếu" aria-label="${i + 1} trên ${list.length}: ${esc(f.title)}">
+    <img class="bd" src="${backdropUrl(f)}" alt="" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}>
+    <a class="art" href="${filmHref(f)}" tabindex="-1" aria-hidden="true"><img src="${posterUrl(f)}" alt="" ${i ? 'loading="lazy"' : ''}></a>
+    <div class="hero-c">
+      <h2 class="hero-t">${esc(f.title)}</h2>
+      <div class="badges"><span class="top">TOP ${f.hotRank}</span><span>${esc(yearOf(f))}</span><span class="bar-sep"></span>
+        <span>${f.nowShowing ? 'Đang chiếu' : `Khởi chiếu ${esc(ddmm2(f.releaseDate))}`}</span>${f.rating ? `<span class="bar-sep"></span><span>★ ${score(f.rating)}</span>` : ''}<span class="bar-sep"></span><span>${esc(f.ageRating)}</span></div>
+      <div class="tags">${genreList(f).map((g) => `<a href="#/kham-pha?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div>
+      <p class="hero-p">${esc(f.synopsis)}</p>
+      <div class="hero-a"><a class="pill" href="${filmHref(f)}" ${f.nowShowing ? `data-book="${esc(f.id)}"` : ''}>${icon('play', 'fill')}${f.nowShowing ? 'Đặt vé ngay' : 'Xem chi tiết'}</a>
+        <a class="round" href="${filmHref(f)}" aria-label="Thông tin phim ${esc(f.title)}">${icon('info')}</a></div>
+    </div></article>`).join('')
+    + `<div class="dots" role="tablist" aria-label="Chọn phim nổi bật">${list.map((f, i) => `<button type="button" role="tab" aria-selected="${i === 0}" aria-label="${esc(f.title)}" data-i="${i}"></button>`).join('')}</div>`;
+}
+function startHero(el, n) {
+  let i = 0;
+  const show = (k) => {
+    i = (k + n) % n;
+    el.querySelectorAll('.slide').forEach((s, j) => {
+      s.classList.toggle('on', j === i);
+      s.toggleAttribute('inert', j !== i); // trang chiếu đang ẩn: không nhận focus / không đọc
+    });
+    el.querySelectorAll('.dots button').forEach((b, j) => b.setAttribute('aria-selected', j === i));
+  };
+  const restart = () => {
+    stopHero();
+    if (n > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      heroTimer = setInterval(() => { if (!document.hidden && !el.matches(':hover') && !el.contains(document.activeElement)) show(i + 1); }, 7000);
+    }
+  };
+  el.querySelector('.dots').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) { show(+b.dataset.i); restart(); } };
+  show(0);
+  restart();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Router theo hash: #/ · #/phim/<id> · #/suat/<id> · #/kham-pha?… · #/chu-de · #/lich-chieu · #/xem-sau · #/ve
+let pollTimer = null, retryTimer = null, routeSeq = 0;
+const parseHash = () => { const h = location.hash.replace(/^#/, '') || '/'; const [path, qs = ''] = h.split('?'); return { path, qs: new URLSearchParams(qs) }; };
+function route() {
+  const tok = ++routeSeq;
+  clearTimeout(pollTimer);
+  clearTimeout(retryTimer);
+  stopHero();
+  closeMenus();
+  hideSuggest();
+  document.body.classList.remove('searching');
+  if (cur?.es) { cur.es.close(); cur.es = null; }
+  if (checkout && !checkout.paying) cancelCheckout('Đã huỷ giữ ghế.');
+  closeModal(false);
+  const { path, qs } = parseHash();
+  const m = path.match(/^\/suat\/([\w-]+)/), f = path.match(/^\/phim\/([\w-]+)/);
+  const nav = m ? '' : f ? 'home' : path.startsWith('/ve') ? 'tickets' : path.startsWith('/lich-chieu') ? 'schedule'
+    : path.startsWith('/chu-de') ? 'topics' : path.startsWith('/xem-sau') ? 'later'
+    : path.startsWith('/kham-pha') ? (qs.get('status') === 'soon' && [...qs.keys()].length === 1 ? 'soon' : 'explore') : 'home';
+  document.querySelectorAll('[data-nav]').forEach((a) => {
+    const on = a.dataset.nav === nav;
+    a.classList.toggle('active', on);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  });
+  document.body.classList.toggle('at-hero', path === '/' || !!f);
+  document.title = 'PTIT Cinema – Đặt vé xem phim';
+  updateMe();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  if (m) return showtimePage(m[1]);
+  if (f) return filmPage(f[1], tok);
+  if (path.startsWith('/ve')) return ticketsPage();
+  if (path.startsWith('/lich-chieu')) return schedulePage(tok);
+  if (path.startsWith('/kham-pha')) return explorePage(qs, tok);
+  if (path.startsWith('/chu-de')) return topicsPage(tok);
+  if (path.startsWith('/xem-sau')) return laterPage(tok);
+  return homePage(tok);
+}
+window.addEventListener('hashchange', route);
+window.addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 30), { passive: true });
+
+// Tự thử lại (thưa dần) khi chưa tải được dữ liệu, thay vì bắt người dùng bấm
+function retryLater(el, attempt, again, what = 'dữ liệu') {
+  const wait = Math.min(5 * (attempt + 1), 30);
+  el.innerHTML = `<div class="empty">${icon('clock')}Chưa tải được ${what}. Đang tự thử lại sau ${wait} giây…<br><br><button class="btn ghost" type="button" onclick="route()">Thử lại ngay</button></div>`;
+  retryTimer = setTimeout(again, wait * 1000);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Trang chủ: banner phim hot -> Top 10 -> đang chiếu -> băng chuyền phim chiếu rạp -> sắp chiếu -> theo thể loại -> chủ đề
+async function homePage(tok, attempt = 0) {
   if (!attempt) {
-    $('view').innerHTML = `
-      <section class="hero">
-        <h1>Lịch chiếu</h1>
-        <p>Chọn ngày, suất chiếu và ghế. Ghế được giữ cho bạn 5 phút để thanh toán; sơ đồ ghế cập nhật trực tiếp khi người khác đặt.</p>
-      </section>
-      <div class="days" id="days" role="tablist" aria-label="Chọn ngày chiếu"></div>
-      <div class="movies" id="movies" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></div>`;
+    $('view').innerHTML = `<h1 class="sr-only">PTIT Cinema – phim hot, phim đang chiếu và sắp chiếu</h1>
+      <section class="hero" id="hero" aria-roledescription="băng chuyền" aria-label="Phim nổi bật"><div class="skeleton"></div></section>
+      <section class="sec"><div class="sec-h"><h2>Top 10 phim hot</h2></div><div class="rail">${'<div class="skeleton poster"></div>'.repeat(8)}</div></section>`;
   }
-  const { list } = await loadShowtimes();
-  if (!onHome()) return;
+  const [all, { list }] = await Promise.all([loadFilms(true), loadShowtimes()]);
+  if (tok !== routeSeq) return;
+  const fl = all.length ? all : derivedFilms(list);
+  if (!fl.length) {
+    $('hero').remove();
+    return retryLater(document.querySelector('.sec .rail'), attempt, () => tok === routeSeq && homePage(tok, attempt + 1), 'danh sách phim');
+  }
+  const withId = fl.filter((f) => f.id);
+  const hot = withId.slice(0, 6);
+  const now = fl.filter((f) => f.nowShowing);
+  const soon = fl.filter((f) => !f.nowShowing).sort((a, b) => a.releaseDate.localeCompare(b.releaseDate));
+  // Hàng theo thể loại: 3 thể loại có nhiều phim nhất, mỗi hàng vẫn xếp phim hot trước
+  const count = {};
+  fl.forEach((f) => genreList(f).forEach((g) => (count[g] = (count[g] || 0) + 1)));
+  const topGenres = Object.entries(count).filter(([, n]) => n >= 4).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g]) => g);
+  $('view').innerHTML = `<h1 class="sr-only">PTIT Cinema – phim hot, phim đang chiếu và sắp chiếu</h1>
+    ${hot.length ? `<section class="hero" id="hero" aria-roledescription="băng chuyền" aria-label="Phim nổi bật">${heroHtml(hot)}</section>` : '<div style="height:var(--head)"></div>'}
+    ${sec('s-top', 'Top 10 phim hot nhất', '#/kham-pha', `<div class="rail rank-rail" id="r-top">${fl.slice(0, 10).map((f, i) => `<div class="rank"><span class="no" aria-hidden="true">${i + 1}</span>${card(f)}</div>`).join('')}</div>`, 'r-top')}
+    ${sec('s-now', 'Phim đang chiếu tại rạp', '#/kham-pha?status=now', `<div class="grid">${now.slice(0, 14).map(card).join('')}</div>`)}
+    ${withId.some((f) => f.nowShowing) ? sec('s-wide', 'Mãn nhãn với phim chiếu rạp', '#/lich-chieu', `<div class="rail wide-rail" id="r-wide">${now.filter((f) => f.id).map(wideCard).join('')}</div>`, 'r-wide') : ''}
+    ${soon.length ? sec('s-soon', 'Phim sắp chiếu', '#/kham-pha?status=soon', railHtml(soon, 'r-soon'), 'r-soon') : ''}
+    ${topGenres.map((g, i) => sec(`s-g${i}`, `Phim ${esc(g.toLowerCase())}`, `#/kham-pha?genre=${encodeURIComponent(g)}`, railHtml(fl.filter((f) => genreList(f).includes(g)), `r-g${i}`), `r-g${i}`)).join('')}
+    ${genresAll.length ? sec('s-topics', 'Bạn đang quan tâm gì?', '#/chu-de', topicsHtml(8)) : ''}`;
+  if (hot.length) startHero($('hero'), hot.length);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Khám phá: tìm kiếm + lọc (tình trạng, thể loại, năm) + sắp xếp + chia trang (máy chủ chia, mặc định phim hot trước)
+const PAGE_SIZE = 14;
+function exploreHref(cur, over = {}) {
+  const p = new URLSearchParams();
+  const merged = { q: cur.q, genre: cur.genre, status: cur.status, sort: cur.sort, year: cur.year, page: 1, ...over };
+  for (const [k, v] of Object.entries(merged)) if (v && !(k === 'sort' && v === 'hot') && !(k === 'page' && Number(v) === 1)) p.set(k, v);
+  const s = p.toString();
+  return `#/kham-pha${s ? `?${s}` : ''}`;
+}
+function pagerHtml(cur, pages) {
+  if (pages <= 1) return '';
+  const pg = cur.page, out = [];
+  const link = (n, label = n, extra = '') => `<a href="${exploreHref(cur, { page: n })}" ${extra}>${label}</a>`;
+  out.push(pg > 1 ? link(pg - 1, icon('left', 'sm'), 'aria-label="Trang trước"') : `<span class="off" aria-hidden="true">${icon('left', 'sm')}</span>`);
+  for (let n = 1; n <= pages; n++) {
+    if (n === 1 || n === pages || Math.abs(n - pg) <= 1) out.push(n === pg ? `<span class="on" aria-current="page">${n}</span>` : link(n, n, `aria-label="Trang ${n}"`));
+    else if (out[out.length - 1] !== '<span class="gap3">…</span>') out.push('<span class="gap3">…</span>');
+  }
+  out.push(pg < pages ? link(pg + 1, icon('right', 'sm'), 'aria-label="Trang sau"') : `<span class="off" aria-hidden="true">${icon('right', 'sm')}</span>`);
+  return `<nav class="pager" aria-label="Chia trang">${out.join('')}</nav>`;
+}
+async function explorePage(qs, tok, attempt = 0) {
+  const c = { q: (qs.get('q') || '').slice(0, 80), genre: qs.get('genre') || '', status: ['now', 'soon'].includes(qs.get('status')) ? qs.get('status') : '', sort: qs.get('sort') || 'hot', year: qs.get('year') || '', page: Math.max(1, parseInt(qs.get('page'), 10) || 1) };
+  const title = c.q ? `Kết quả tìm “${esc(c.q)}”` : c.genre ? `Phim ${esc(c.genre.toLowerCase())}` : c.status === 'now' ? 'Phim đang chiếu' : c.status === 'soon' ? 'Phim sắp chiếu' : c.year ? `Phim năm ${esc(c.year)}` : 'Khám phá phim';
+  if (!attempt) {
+    $('view').innerHTML = `<div class="page"><h1 class="page-t">${title}</h1><p class="muted" style="margin:0 0 20px">Phim hot nhất luôn đứng đầu: độ hot tính từ mức quan tâm và số vé đã bán thật ở các suất sắp chiếu.</p>
+      <div id="flt"></div><div class="grid" id="res" aria-busy="true">${'<div class="skeleton poster"></div>'.repeat(PAGE_SIZE)}</div><div id="pg"></div></div>`;
+    if ($('q') && c.q) $('q').value = c.q;
+  }
+  // Lọc theo năm làm ở trình duyệt (danh mục nhỏ); các lọc khác do máy chủ làm
+  const params = new URLSearchParams({ q: c.q, genre: c.genre, status: c.status, sort: c.sort });
+  if (!c.year) { params.set('page', c.page); params.set('pageSize', PAGE_SIZE); }
+  const [r] = await Promise.all([api(`/films?${params}`), loadFilms()]);
+  if (tok !== routeSeq) return;
+  if (r.status !== 200 || !Array.isArray(r.data?.films)) return retryLater($('res'), attempt, () => tok === routeSeq && explorePage(qs, tok, attempt + 1), 'danh sách phim');
+  let list = r.data.films, total = r.data.total ?? list.length;
+  if (c.year) { list = list.filter((f) => yearOf(f) === c.year); total = list.length; list = list.slice((c.page - 1) * PAGE_SIZE, c.page * PAGE_SIZE); }
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const years = [...new Set(films.map(yearOf))].filter(Boolean).sort();
+  const seg = (v, label) => `<a href="${exploreHref(c, { status: v })}" class="${c.status === v ? 'on' : ''}">${label}</a>`;
+  $('flt').innerHTML = `<div class="filters">
+    <div class="seg" role="group" aria-label="Tình trạng">${seg('', 'Tất cả')}${seg('now', 'Đang chiếu')}${seg('soon', 'Sắp chiếu')}</div>
+    <label>Thể loại <select id="fGenre"><option value="">Tất cả</option>${(r.data.genres || genresAll).map((g) => `<option ${g === c.genre ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+    <label>Năm <select id="fYear"><option value="">Tất cả</option>${years.map((y) => `<option ${y === c.year ? 'selected' : ''}>${y}</option>`).join('')}</select></label>
+    <label>Sắp xếp <select id="fSort">${[['hot', 'Hot nhất'], ['rating', 'Điểm cao'], ['release', 'Mới nhất'], ['title', 'Tên A–Z']].map(([v, l]) => `<option value="${v}" ${v === c.sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <span class="result-n">${total} phim · trang ${Math.min(c.page, pages)}/${pages}</span></div>`;
+  $('fGenre').onchange = (e) => (location.hash = exploreHref(c, { genre: e.target.value }));
+  $('fYear').onchange = (e) => (location.hash = exploreHref(c, { year: e.target.value }));
+  $('fSort').onchange = (e) => (location.hash = exploreHref(c, { sort: e.target.value }));
+  $('res').removeAttribute('aria-busy');
+  $('res').innerHTML = list.map(card).join('');
   if (!list.length) {
-    // Tự thử lại (thưa dần) thay vì bắt người dùng bấm
-    const wait = Math.min(5 * (attempt + 1), 30);
-    $('movies').innerHTML = `<div class="empty">Chưa tải được lịch chiếu. Đang tự thử lại sau ${wait} giây…<br><br><button class="btn ghost" onclick="route()">Thử lại ngay</button></div>`;
-    retryTimer = setTimeout(() => { if (onHome()) homePage(attempt + 1); }, wait * 1000);
+    $('res').outerHTML = `<div class="empty" id="res">${icon('search')}Không có phim nào khớp bộ lọc.<br><br><a class="btn" href="#/kham-pha">Xem tất cả phim</a></div>`;
+  }
+  $('pg').innerHTML = pagerHtml(c, pages);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Chủ đề: mỗi thể loại một ô màu, kèm số phim
+const TOPIC_COLORS = [['#3b5bdb', '#1c2f7a'], ['#c2255c', '#5c0f2c'], ['#2b8a3e', '#123d1c'], ['#e8590c', '#6e2806'], ['#7048e8', '#2f1a75'], ['#0c8599', '#063e48'], ['#a61e4d', '#3f0b1d'], ['#5c940d', '#2a4405'], ['#d6336c', '#5e1230'], ['#1971c2', '#0a3358'], ['#f08c00', '#6b3d00'], ['#495057', '#1f2326']];
+function topicsHtml(limit = 99) {
+  const count = {};
+  films.forEach((f) => genreList(f).forEach((g) => (count[g] = (count[g] || 0) + 1)));
+  return `<div class="topics">${genresAll.slice().sort((a, b) => (count[b] || 0) - (count[a] || 0)).slice(0, limit).map((g, i) => {
+    const [c1, c2] = TOPIC_COLORS[i % TOPIC_COLORS.length];
+    return `<a class="topic" style="--c1:${c1};--c2:${c2}" href="#/kham-pha?genre=${encodeURIComponent(g)}"><b>${esc(g)}</b><small>${count[g] || 0} phim</small></a>`;
+  }).join('')}</div>`;
+}
+async function topicsPage(tok) {
+  $('view').innerHTML = `<div class="page"><h1 class="page-t">Chủ đề</h1><p class="muted" style="margin:0 0 22px">Chọn một thể loại để xem toàn bộ phim, phim hot đứng trước.</p><div id="tp"><div class="skeleton"></div></div></div>`;
+  await loadFilms();
+  if (tok !== routeSeq) return;
+  $('tp').innerHTML = genresAll.length ? topicsHtml() : '<div class="empty">Chưa tải được danh mục phim.</div>';
+}
+
+// ---------------------------------------------------------------------------------------------
+// Thích / Xem sau / chấm điểm: lưu trong trình duyệt này
+const prefs = {
+  get(k) { try { return JSON.parse(localStorage.getItem(`ptit-${k}`) || '[]'); } catch { return []; } },
+  toggle(k, id) { const s = new Set(prefs.get(k)); s.has(id) ? s.delete(id) : s.add(id); try { localStorage.setItem(`ptit-${k}`, JSON.stringify([...s])); } catch {} return s.has(id); },
+  rate(id, n) { try { if (n) localStorage.setItem(`ptit-rate-${id}`, n); return Number(localStorage.getItem(`ptit-rate-${id}`)) || 0; } catch { return 0; } },
+};
+async function laterPage(tok) {
+  $('view').innerHTML = `<div class="page"><h1 class="page-t">Xem sau</h1><p class="muted" style="margin:0 0 22px">Phim bạn đã đánh dấu “Xem sau” trên trình duyệt này.</p><div id="lt"><div class="skeleton"></div></div></div>`;
+  await loadFilms();
+  if (tok !== routeSeq) return;
+  const list = prefs.get('later').map((id) => filmById[id]).filter(Boolean);
+  $('lt').innerHTML = list.length ? `<div class="grid">${list.map(card).join('')}</div>`
+    : `<div class="empty">${icon('bookmark')}Chưa có phim nào trong danh sách xem sau.<br>Bấm “Xem sau” ở trang chi tiết phim để lưu lại.<br><br><a class="btn" href="#/kham-pha">Khám phá phim</a></div>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Chi tiết phim: ảnh nền, poster, thông tin, nội dung, đạo diễn, diễn viên, thể loại + tab Lịch chiếu / Phim liên quan / Diễn viên / Đánh giá
+const initials = (name) => name.replace(/^Lồng tiếng:\s*/, '').trim().split(/\s+/).slice(-2).map((w) => w[0]).join('').toUpperCase();
+const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const personHtml = (name, role) => `<div class="person"><i style="background:linear-gradient(135deg, hsl(${hue(name)} 55% 42%), hsl(${(hue(name) + 40) % 360} 60% 24%))" aria-hidden="true">${esc(initials(name))}</i>${esc(name)}${role ? `<br><small class="muted">${role}</small>` : ''}</div>`;
+let filmDay = null;
+function filmShowsHtml(f, shows) {
+  if (!shows.length) {
+    return f.nowShowing === false && f.releaseDate > dayKey(Date.now())
+      ? `<div class="note">${icon('clock')}<div><b>Phim khởi chiếu ngày ${esc(ddmmyyyy(f.releaseDate))}.</b><br><span class="muted">Lịch chiếu sẽ mở bán trước vài ngày. Bấm “Xem sau” để lưu phim này.</span></div></div>`
+      : `<div class="note">${icon('cal')}<div><b>Hiện chưa có suất chiếu nào còn mở bán.</b><br><span class="muted">Xem các phim khác ở <a href="#/lich-chieu" style="color:var(--acc)">lịch chiếu</a>.</span></div></div>`;
+  }
+  const byDay = {};
+  shows.forEach((s) => (byDay[dayKey(s.startsAt)] ||= []).push(s));
+  const days = Object.keys(byDay).sort();
+  if (!days.includes(filmDay)) filmDay = days[0];
+  const rooms = {};
+  byDay[filmDay].forEach((s) => (rooms[s.room] ||= []).push(s));
+  return `<div class="days" id="fdays" role="tablist" aria-label="Chọn ngày chiếu">${days.map((d) => dayBtn(d, filmDay)).join('')}</div>
+    ${Object.entries(rooms).map(([room, list]) => `<div class="room-row"><h3>${esc(room)}</h3><div class="times">${list.map((s) => timeHtml(s, false)).join('')}</div></div>`).join('')}
+    <p class="hint">Giá từ ${money(Math.min(...shows.map((s) => priceCfg(s).priceNormal)))} · ghế VIP ${money(priceCfg(shows[0]).priceVip)}. Ghế được giữ 5 phút để thanh toán.</p>`;
+}
+async function filmPage(id, tok, attempt = 0) {
+  if (!attempt) $('view').innerHTML = `<div class="dt-hero"><div class="skeleton" style="height:100%;border-radius:0"></div></div><div class="page" style="padding-top:20px"><div class="skeleton"></div></div>`;
+  const [r] = await Promise.all([api(`/films/${encodeURIComponent(id)}`), loadFilms()]);
+  if (tok !== routeSeq) return;
+  if (r.status === 404 || r.status === 400) {
+    $('view').innerHTML = `<div class="page"><div class="empty">${icon('search')}Không có phim này trong danh mục.<br><br><a class="btn" href="#/kham-pha">Xem tất cả phim</a></div></div>`;
     return;
   }
+  if (r.status !== 200 || !r.data?.film) return retryLater(document.querySelector('.page'), attempt, () => tok === routeSeq && filmPage(id, tok, attempt + 1), 'thông tin phim');
+  const f = r.data.film, shows = r.data.showtimes || [], related = r.data.related || [];
+  shows.forEach((s) => (showtimeIndex[s.id] = s));
+  filmDay = null;
+  document.title = `${f.title} – PTIT Cinema`;
+  const cast = String(f.cast).replace(/^Lồng tiếng:\s*/, '').split(',').map((s) => s.trim()).filter(Boolean);
+  const voice = /^Lồng tiếng/.test(f.cast);
+  const others = films.filter((x) => x.id !== f.id && !related.some((y) => y.id === x.id)).slice(0, 12);
+  const liked = prefs.get('like').includes(f.id), later = prefs.get('later').includes(f.id);
+  $('view').innerHTML = `
+    <div class="dt-hero"><img src="${backdropUrl(f)}" alt=""></div>
+    <div class="dt-head">
+      <div class="pic"><img src="${posterUrl(f)}" alt="Poster phim ${esc(f.title)}"></div>
+      <div>
+        <div class="dt-badges"><span class="agebox">${esc(f.ageRating)}</span><span class="yearbox">${esc(yearOf(f))}</span>${f.hotRank <= 10 ? `<span class="top">TOP ${f.hotRank}</span>` : ''}${f.rating ? `<span style="color:var(--gold)">★ ${score(f.rating)}</span>` : ''}</div>
+        <h1>${esc(f.title)}</h1>
+        <p class="dt-sub">${esc(f.tagline)}</p>
+        <div class="dt-lines"><span><b>Khởi chiếu:</b>${esc(ddmmyyyy(f.releaseDate))}</span><span><b>Thời lượng:</b>${f.durationMin} phút</span><span><b>Ngôn ngữ:</b>${esc(f.language)}</span><span><b>Thể loại:</b>${esc(genreList(f).join(', '))}</span></div>
+        <div class="dt-acts">
+          ${shows.length ? `<button class="btn-g" type="button" id="bookNow">${icon('ticket', 'sm')}ĐẶT VÉ</button>` : `<button class="btn-g" type="button" id="remindBtn" style="background:#3b82f6" aria-pressed="${later}">${icon('bell', 'sm')}${f.nowShowing ? 'HẾT SUẤT · NHẮC TÔI' : `KHỞI CHIẾU ${esc(ddmm2(f.releaseDate))} · NHẮC TÔI`}</button>`}
+          <button class="btn-d" type="button" data-tab="lq">${icon('compass', 'sm')}PHIM LIÊN QUAN</button>
+          <button class="btn-s" type="button" id="likeBtn" aria-pressed="${liked}">${icon('heart', 'sm')}Thích</button>
+          <button class="btn-s" type="button" id="laterBtn" aria-pressed="${later}">${icon('bookmark', 'sm')}Xem sau</button>
+          <button class="btn-s" type="button" id="shareBtn">${icon('share', 'sm')}Chia sẻ</button>
+        </div>
+      </div>
+    </div>
+    <div class="dt-body">
+      <div class="dt-left">
+        <section><h4>NỘI DUNG</h4><p>${esc(f.synopsis)}</p></section>
+        <section><h4>ĐẠO DIỄN</h4><div class="people">${personHtml(f.director, 'Đạo diễn')}</div></section>
+        <section><h4>${voice ? 'LỒNG TIẾNG' : 'DIỄN VIÊN'}</h4><div class="people">${cast.map((c) => personHtml(c)).join('')}</div></section>
+        <section><h4>THỂ LOẠI</h4><div class="chipset">${genreList(f).map((g) => `<a href="#/kham-pha?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div></section>
+        <section style="border:0"><h4>THÔNG TIN THÊM</h4><dl class="kv">
+          <dt>Độ tuổi</dt><dd>${esc(AGE_TEXT[f.ageRating] || f.ageRating)}</dd>
+          <dt>Điểm khán giả</dt><dd>${f.rating ? `★ ${score(f.rating)}/10` : 'Chưa có'}</dd>
+          <dt>Hạng độ hot</dt><dd>#${f.hotRank} / ${films.length || '?'}</dd>
+          <dt>Suất sắp chiếu</dt><dd>${f.showtimeCount}</dd>
+          <dt>Vé đã bán</dt><dd>${(f.soldSeats || 0).toLocaleString('vi-VN')}</dd>
+          ${f.minPrice ? `<dt>Giá từ</dt><dd>${money(f.minPrice)}</dd>` : ''}</dl></section>
+      </div>
+      <div class="dt-right">
+        <div class="tabs" role="tablist" aria-label="Thông tin phim">
+          <button type="button" role="tab" id="t-lich" aria-controls="p-lich" aria-selected="true">${icon('cal', 'sm')}Lịch chiếu</button>
+          <button type="button" role="tab" id="t-lq" aria-controls="p-lq" aria-selected="false" tabindex="-1">${icon('compass', 'sm')}Phim liên quan (${related.length})</button>
+          <button type="button" role="tab" id="t-dv" aria-controls="p-dv" aria-selected="false" tabindex="-1">${voice ? 'Lồng tiếng' : 'Diễn viên'}</button>
+          <button type="button" role="tab" id="t-dg" aria-controls="p-dg" aria-selected="false" tabindex="-1">${icon('star', 'sm')}Đánh giá</button>
+        </div>
+        <div class="tabpane" id="p-lich" role="tabpanel" aria-labelledby="t-lich">${filmShowsHtml(f, shows)}</div>
+        <div class="tabpane" id="p-lq" role="tabpanel" aria-labelledby="t-lq" hidden>${related.length ? `<p class="muted" style="margin:0 0 16px;font-size:13.5px">Chung thể loại, đạo diễn hoặc diễn viên với “${esc(f.title)}”.</p><div class="grid">${related.map(card).join('')}</div>` : '<div class="empty">Chưa có phim liên quan.</div>'}</div>
+        <div class="tabpane" id="p-dv" role="tabpanel" aria-labelledby="t-dv" hidden><div class="people" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))">${personHtml(f.director, 'Đạo diễn')}${cast.map((c) => personHtml(c, voice ? 'Lồng tiếng' : 'Diễn viên')).join('')}</div></div>
+        <div class="tabpane" id="p-dg" role="tabpanel" aria-labelledby="t-dg" hidden>
+          <div class="rate-box">
+            <div class="rate-big"><b>${f.rating ? score(f.rating) : '–'}</b><small>${f.rating ? 'điểm khán giả / 10' : 'chưa có điểm'}</small></div>
+            <div><div style="font-weight:600;color:#fff">Bạn chấm phim này bao nhiêu?</div>
+              <div class="stars" id="stars" role="radiogroup" aria-label="Chấm điểm từ 1 đến 5 sao">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" data-n="${n}" aria-label="${n} sao">${icon('star', 'fill')}</button>`).join('')}</div>
+              <div class="hint" id="rateMsg"></div>
+              <div style="margin-top:14px;font-size:13px" class="muted">Độ hot ${score(f.hotScore)}/100 · hạng #${f.hotRank}</div>
+              <div class="hotbar"><i style="width:${Math.min(100, f.hotScore)}%"></i></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    ${others.length ? sec('s-more', 'Phim hot khác', '#/kham-pha', railHtml(others, 'r-more'), 'r-more') : ''}`;
+  // Tab (bàn phím: ← → chuyển tab)
+  const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
+  const pick = (t, focus) => {
+    tabs.forEach((b) => { const on = b === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $(b.getAttribute('aria-controls')).hidden = !on; });
+    if (focus) t.focus();
+  };
+  tabs.forEach((t, i) => {
+    t.onclick = () => pick(t);
+    t.onkeydown = (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); pick(tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length], true); } };
+  });
+  document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { const t = $(`t-${b.dataset.tab}`); pick(t); t.scrollIntoView({ block: 'start' }); scrollBy(0, -(parseInt(getComputedStyle(document.documentElement).getPropertyValue('--head')) || 64) - 16); }));
+  const daysEl = () => $('fdays');
+  if ($('bookNow')) {
+    $('bookNow').onclick = () => openShowPicker(f, shows);
+    if (wantBook === f.id) { wantBook = null; openShowPicker(f, shows); }
+  }
+  if ($('remindBtn')) $('remindBtn').onclick = (e) => {
+    const on = prefs.toggle('later', f.id);
+    e.currentTarget.setAttribute('aria-pressed', on); $('laterBtn').setAttribute('aria-pressed', on);
+    toast(on ? `Đã lưu “${f.title}” vào Xem sau: lịch chiếu mở bán sẽ hiện ở đó.` : 'Đã bỏ nhắc lịch');
+  };
+  $('p-lich').onclick = (e) => {
+    const b = e.target.closest('#fdays button[data-day]');
+    if (b) { filmDay = b.dataset.day; $('p-lich').innerHTML = filmShowsHtml(f, shows); daysEl()?.querySelector(`[data-day="${filmDay}"]`)?.focus(); }
+  };
+  $('likeBtn').onclick = (e) => { const on = prefs.toggle('like', f.id); e.currentTarget.setAttribute('aria-pressed', on); toast(on ? `Đã thích “${f.title}”` : 'Đã bỏ thích'); };
+  $('laterBtn').onclick = (e) => { const on = prefs.toggle('later', f.id); e.currentTarget.setAttribute('aria-pressed', on); $('remindBtn')?.setAttribute('aria-pressed', on); toast(on ? 'Đã thêm vào Xem sau' : 'Đã bỏ khỏi Xem sau'); };
+  $('shareBtn').onclick = async () => {
+    try { if (navigator.share) await navigator.share({ title: f.title, url: location.href }); else { await navigator.clipboard.writeText(location.href); toast('Đã sao chép đường dẫn phim'); } } catch {}
+  };
+  const paintStars = (n) => { document.querySelectorAll('#stars button').forEach((b) => { b.classList.toggle('on', +b.dataset.n <= n); b.setAttribute('aria-checked', +b.dataset.n === n); }); $('rateMsg').textContent = n ? `Bạn đã chấm ${n}/5 sao (lưu trên trình duyệt này).` : ''; };
+  paintStars(prefs.rate(f.id));
+  $('stars').onclick = (e) => { const b = e.target.closest('[data-n]'); if (b) { paintStars(prefs.rate(f.id, +b.dataset.n)); toast('Cảm ơn bạn đã chấm điểm'); } };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lịch chiếu theo ngày (luồng đặt vé cũ: ngày -> phim -> suất)
+let selectedDay = null;
+const dayBtn = (d, sel) => {
+  const lbl = dayLabel(d), [wd, dm] = lbl.split(' · ');
+  return `<button type="button" role="tab" aria-selected="${d === sel}" data-day="${d}" aria-label="${esc(lbl)}"><span>${esc(wd)}</span><b>${esc(dm)}</b></button>`;
+};
+function timeHtml(s, showRoom) {
+  return `<a class="time ${s.availableSeats ? '' : 'full'}" href="#/suat/${encodeURIComponent(s.id)}" ${s.availableSeats ? '' : 'aria-disabled="true" tabindex="-1"'}
+     aria-label="Suất ${esc(s.showTime)} ${esc(shortDate(s.startsAt))}, ${esc(s.room)}, ${s.availableSeats ? `còn ${s.availableSeats} trên ${s.totalSeats} ghế, giá từ ${money(priceCfg(s).priceNormal)}` : 'hết vé'}">
+    <b>${esc(s.showTime)}</b>${showRoom ? `<small>${esc(s.room)}</small>` : ''}
+    <small class="left ${s.availableSeats < 10 ? 'low' : ''}">${s.availableSeats ? `Còn ${s.availableSeats}/${s.totalSeats} ghế` : 'Hết vé'}</small></a>`;
+}
+async function schedulePage(tok, attempt = 0) {
+  if (!attempt) {
+    $('view').innerHTML = `<div class="page"><h1 class="page-t">Lịch chiếu</h1>
+      <p class="muted" style="margin:0 0 20px;max-width:70ch">Chọn ngày, suất chiếu và ghế. Ghế được giữ cho bạn 5 phút để thanh toán; sơ đồ ghế cập nhật trực tiếp khi người khác đặt.</p>
+      <div class="days" id="days" role="tablist" aria-label="Chọn ngày chiếu"></div>
+      <div class="movies" id="movies" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></div></div>`;
+  }
+  const [{ list }] = await Promise.all([loadShowtimes(), loadFilms()]);
+  if (tok !== routeSeq) return;
+  if (!list.length) return retryLater($('movies'), attempt, () => tok === routeSeq && schedulePage(tok, attempt + 1), 'lịch chiếu');
   // Server chỉ trả các suất CHƯA bắt đầu; nhóm theo ngày chiếu (giờ Việt Nam)
   const byDay = {};
   list.forEach((s) => (byDay[dayKey(s.startsAt)] ||= []).push(s));
   const days = Object.keys(byDay).sort();
   if (!days.includes(selectedDay)) selectedDay = days[0];
-  $('days').innerHTML = days.map((d) => `<button role="tab" aria-selected="${d === selectedDay}" data-day="${d}">${esc(dayLabel(d))}</button>`).join('');
+  $('days').innerHTML = days.map((d) => dayBtn(d, selectedDay)).join('');
   $('days').onclick = (e) => {
     const b = e.target.closest('button[data-day]');
     if (b) { selectedDay = b.dataset.day; renderMovies(byDay[selectedDay]); $('days').querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', x === b)); }
   };
   renderMovies(byDay[selectedDay]);
 }
-
 function renderMovies(list) {
   const byMovie = {};
   list.forEach((s) => (byMovie[s.movieName] ||= []).push(s));
+  // Phim hot trước (theo hạng trong danh mục), phim chưa có trong danh mục xếp cuối
+  const order = (n) => filmByTitle[n]?.hotRank || 999;
   $('movies').removeAttribute('aria-busy');
-  $('movies').innerHTML = Object.entries(byMovie).map(([name, shows]) => {
-    const mv = meta(name);
+  $('movies').innerHTML = Object.entries(byMovie).sort((a, b) => order(a[0]) - order(b[0])).map(([name, shows]) => {
+    const mv = meta(name), href = mv.id ? `#/phim/${encodeURIComponent(mv.id)}` : `#/suat/${encodeURIComponent(shows[0].id)}`;
     return `<article class="movie" aria-labelledby="mv-${esc(shows[0].id)}">
-      ${poster(name)}
+      <a href="${href}" tabindex="-1" aria-hidden="true">${pic(name)}</a>
       <div>
-        <h3 id="mv-${esc(shows[0].id)}">${esc(name)}</h3>
-        <div class="meta"><span>${esc(mv.genre)}</span><span>${mv.minutes} phút</span><span>${mv.age}</span><span>${esc(shows[0].room)}</span></div>
-        <p>${esc(mv.plot)}</p>
-        <div class="times">${shows.map((s) => `
-          <a class="time ${s.availableSeats ? '' : 'full'}" href="#/suat/${encodeURIComponent(s.id)}" ${s.availableSeats ? '' : 'aria-disabled="true" tabindex="-1"'}
-             aria-label="Suất ${esc(s.showTime)} ${esc(shortDate(s.startsAt))}, ${s.availableSeats ? `còn ${s.availableSeats} trên ${s.totalSeats} ghế, giá từ ${money(priceCfg(s).priceNormal)}` : 'hết vé'}">
-            <b>${esc(s.showTime)}</b>
-            <small class="left ${s.availableSeats < 10 ? 'low' : ''}">${s.availableSeats ? `Còn ${s.availableSeats}/${s.totalSeats} ghế` : 'Hết vé'}</small>
-          </a>`).join('')}
-        </div>
+        <h3 id="mv-${esc(shows[0].id)}"><a href="${href}">${esc(name)}</a></h3>
+        <div class="meta"><span>${esc(mv.genre)}</span><span>${mv.minutes} phút</span><span>${esc(mv.age)}</span>${filmByTitle[name]?.rating ? `<span style="color:var(--gold)">★ ${score(filmByTitle[name].rating)}</span>` : ''}</div>
+        <div class="times">${shows.map((s) => timeHtml(s, true)).join('')}</div>
       </div>
     </article>`;
-  }).join('') || '<div class="empty">Không còn suất chiếu nào trong ngày này.</div>';
+  }).join('') || `<div class="empty">${icon('cal')}Không còn suất chiếu nào trong ngày này.</div>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Menu thả xuống ở thanh trên (Thể loại / Tình trạng / Năm / Xem thêm)
+function fillMenus() {
+  $('menuGenre').innerHTML = genresAll.map((g) => `<a href="#/kham-pha?genre=${encodeURIComponent(g)}">${esc(g)}</a>`).join('');
+  $('menuYear').innerHTML = [...new Set(films.map(yearOf))].filter(Boolean).sort().reverse().map((y) => `<a href="#/kham-pha?year=${y}">${y}</a>`).join('');
+}
+function closeMenus(except) {
+  document.querySelectorAll('.dd.open').forEach((d) => { if (d !== except) { d.classList.remove('open'); d.querySelector('button').setAttribute('aria-expanded', 'false'); } });
+}
+document.querySelectorAll('.dd > button').forEach((b) => b.addEventListener('click', () => {
+  const dd = b.parentElement, open = !dd.classList.contains('open');
+  closeMenus(dd);
+  dd.classList.toggle('open', open);
+  b.setAttribute('aria-expanded', open);
+  if (open && !films.length) loadFilms();
+}));
+document.addEventListener('click', (e) => { if (!e.target.closest('.dd')) closeMenus(); if (!e.target.closest('#searchForm, #searchBtn')) hideSuggest(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeMenus(); hideSuggest(); document.body.classList.remove('searching'); }
+  if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !$('modal').classList.contains('show')) { e.preventDefault(); document.body.classList.add('searching'); $('q').focus(); }
+});
+
+// Ô tìm kiếm: gợi ý tức thì (không phân biệt dấu) từ danh mục đã tải; Enter -> trang Khám phá
+let hl = -1;
+function hideSuggest() { $('suggest').classList.remove('show'); hl = -1; }
+function showSuggest() {
+  const q = fold($('q').value.trim());
+  if (!q) return hideSuggest();
+  const hits = films.filter((f) => fold(`${f.title} ${f.director} ${f.cast} ${f.genres}`).includes(q)).slice(0, 6);
+  $('suggest').innerHTML = (hits.length ? hits.map((f, i) => `<a href="${filmHref(f)}" role="option" id="sg${i}"><img src="${posterUrl(f)}" alt=""><span><b>${esc(f.title)}</b><small>${esc(yearOf(f))} · ${esc(genreList(f).join(', '))}${f.nowShowing ? ' · Đang chiếu' : ''}</small></span></a>`).join('')
+    : `<div class="none">Không thấy phim khớp “${esc($('q').value.trim())}”.</div>`) + `<a class="all" href="#/kham-pha?q=${encodeURIComponent($('q').value.trim())}">Xem tất cả kết quả</a>`;
+  $('suggest').classList.add('show');
+  hl = -1;
+}
+$('q').addEventListener('input', async () => { if (!films.length) await loadFilms(); showSuggest(); });
+$('q').addEventListener('focus', () => { if ($('q').value.trim()) showSuggest(); });
+$('q').addEventListener('keydown', (e) => {
+  const items = [...$('suggest').querySelectorAll('a[role=option]')];
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
+    e.preventDefault();
+    hl = (hl + (e.key === 'ArrowDown' ? 1 : items.length - 1 + (hl < 0 ? 1 : 0))) % items.length;
+    items.forEach((a, i) => a.classList.toggle('hl', i === hl));
+    $('q').setAttribute('aria-activedescendant', items[hl].id);
+  }
+});
+$('searchForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const items = [...$('suggest').querySelectorAll('a[role=option]')];
+  if (hl >= 0 && items[hl]) location.hash = items[hl].getAttribute('href');
+  else if ($('q').value.trim()) location.hash = `#/kham-pha?q=${encodeURIComponent($('q').value.trim())}`;
+  hideSuggest();
+  $('q').blur();
+});
+$('searchBtn').addEventListener('click', () => { const on = document.body.classList.toggle('searching'); if (on) $('q').focus(); });
+
+// Số vé đã đặt trên trình duyệt này (nút "Vé của tôi")
+// ---------------------------------------------------------------------------------------------
+// Nút ĐẶT VÉ: hộp chọn ngày -> suất, bấm suất là vào thẳng sơ đồ ghế
+let wantBook = null;
+document.addEventListener('click', (e) => { const a = e.target.closest('a[data-book]'); if (a) wantBook = a.dataset.book; }, true);
+function openShowPicker(f, shows) {
+  const byDay = {};
+  shows.forEach((s) => (byDay[dayKey(s.startsAt)] ||= []).push(s));
+  const days = Object.keys(byDay).sort();
+  let day = days.find((d) => byDay[d].some((s) => s.availableSeats)) || days[0];
+  const body = () => {
+    const rooms = {};
+    byDay[day].forEach((s) => (rooms[s.room] ||= []).push(s));
+    return Object.entries(rooms).map(([room, list]) => `<div class="room-row"><h3>${esc(room)}</h3><div class="times">${list.map((s) => timeHtml(s, false)).join('')}</div></div>`).join('');
+  };
+  openModal(`<h3 id="modalTitle" style="margin:0 0 4px">Đặt vé · ${esc(f.title)}</h3>
+    <p class="muted" style="margin:0 0 10px;font-size:13.5px">Chọn ngày và giờ chiếu. Giá từ ${money(Math.min(...shows.map((s) => priceCfg(s).priceNormal)))}.</p>
+    <div class="days pick-days" id="pdays" role="tablist" aria-label="Chọn ngày chiếu">${days.map((d) => dayBtn(d, day)).join('')}</div>
+    <div class="pick-list" id="plist">${body()}</div>
+    <div class="actions" style="margin-top:16px"><button class="btn ghost" type="button" id="pClose">Đóng</button></div>`);
+  ($('pdays').querySelector('[aria-selected="true"]') || $('pdays').querySelector('button'))?.focus();
+  $('pClose').onclick = () => closeModal();
+  $('pdays').onclick = (e) => {
+    const b = e.target.closest('button[data-day]'); if (!b) return;
+    day = b.dataset.day;
+    $('pdays').querySelectorAll('button[data-day]').forEach((x) => x.setAttribute('aria-selected', x.dataset.day === day));
+    $('pdays').querySelectorAll('button[data-day]').forEach((x) => x.classList.toggle('on', x.dataset.day === day));
+    $('plist').innerHTML = body();
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Đăng nhập: KHÁCH HÀNG (tên + email -> điền sẵn khi đặt vé, tra vé) hoặc QUẢN TRỊ VIÊN (mã ADMIN_TOKEN ->
+// xem trang quản trị: vai trò từng máy, CSDL chính/dự phòng, RabbitMQ, thí nghiệm). Mã quản trị được kiểm tra
+// thật với /admin/status và lưu trong sessionStorage cùng khoá với trang /admin -> vào thẳng không phải nhập lại.
+const ADMIN_KEY = 'ptit-admin-token';
+const auth = {
+  admin() { try { return !!sessionStorage.getItem(ADMIN_KEY); } catch { return false; } },
+  customer() { try { return localStorage.getItem('ptit-cinema-login') === '1' && !!store.profile().email; } catch { return false; } },
+};
+function renderAuth() {
+  const adm = auth.admin(), cus = auth.customer(), p = store.profile();
+  const btn = $('authBtn');
+  btn.classList.toggle('in', cus && !adm); btn.classList.toggle('admin', adm);
+  btn.querySelector('use').setAttribute('href', adm ? '#i-shield' : '#i-user');
+  $('authLbl').textContent = adm ? 'Quản trị viên' : cus ? (p.name.split(/\s+/).pop() || 'Tài khoản') : 'Đăng nhập';
+  document.querySelectorAll('.adm-only').forEach((el) => (el.hidden = !adm));
+}
+function closeAcct() { $('acctMenu').hidden = true; $('authBtn').setAttribute('aria-expanded', 'false'); }
+$('authBtn').onclick = (e) => {
+  e.stopPropagation();
+  if (!auth.admin() && !auth.customer()) return openLogin('customer');
+  const m = $('acctMenu'), p = store.profile();
+  if (!m.hidden) return closeAcct();
+  m.innerHTML = auth.admin()
+    ? `<div class="who"><b>Quản trị viên</b>Xem vai trò từng máy và tình trạng cụm</div>
+       <a href="/admin" role="menuitem">${icon('shield', 'sm')}Trang quản trị (các node)</a>
+       <a href="#/ve" role="menuitem">${icon('ticket', 'sm')}Vé của tôi</a>
+       <button type="button" role="menuitem" data-act="out">${icon('out', 'sm')}Đăng xuất</button>`
+    : `<div class="who"><b>${esc(p.name || 'Khách hàng')}</b>${esc(p.email)}</div>
+       <a href="#/ve" role="menuitem">${icon('ticket', 'sm')}Vé của tôi</a>
+       <a href="#/xem-sau" role="menuitem">${icon('bookmark', 'sm')}Phim xem sau</a>
+       <button type="button" role="menuitem" data-act="admin">${icon('shield', 'sm')}Đăng nhập quản trị</button>
+       <button type="button" role="menuitem" data-act="out">${icon('out', 'sm')}Đăng xuất</button>`;
+  m.hidden = false; $('authBtn').setAttribute('aria-expanded', 'true');
+  m.querySelector('a, button')?.focus();
+};
+$('acctMenu').onclick = (e) => {
+  const b = e.target.closest('[data-act]'); closeAcct();
+  if (!b) return;
+  if (b.dataset.act === 'admin') return openLogin('admin');
+  try { sessionStorage.removeItem(ADMIN_KEY); localStorage.removeItem('ptit-cinema-login'); } catch {}
+  renderAuth(); toast('Đã đăng xuất');
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('#acct')) closeAcct(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('acctMenu').hidden) { closeAcct(); $('authBtn').focus(); } });
+
+function openLogin(role) {
+  const p = store.profile();
+  openModal(`<h3 id="modalTitle" style="margin:0">Đăng nhập PTIT Cinema</h3>
+    <div class="role-tabs" role="tablist" aria-label="Loại tài khoản">
+      <button type="button" role="tab" data-role="customer" aria-selected="${role === 'customer'}">${icon('user', 'sm')}Khách hàng</button>
+      <button type="button" role="tab" class="adm" data-role="admin" aria-selected="${role === 'admin'}">${icon('shield', 'sm')}Quản trị viên</button>
+    </div>
+    <form id="loginForm" novalidate>
+      ${role === 'customer' ? `
+        <label for="lgName">Họ tên</label>
+        <input id="lgName" maxlength="100" autocomplete="name" placeholder="Ví dụ: Nguyễn Văn An" value="${esc(p.name)}" data-autofocus>
+        <label for="lgEmail">Email</label>
+        <input id="lgEmail" type="email" maxlength="254" autocomplete="email" inputmode="email" placeholder="ban@example.com" value="${esc(p.email)}">
+        <ul class="auth-perks"><li>Tự điền tên, email khi đặt vé</li><li>Xem lại mọi vé đã đặt bằng email này</li><li>Lưu phim yêu thích, phim xem sau</li></ul>`
+      : `
+        <label for="lgToken">Mã quản trị</label>
+        <input id="lgToken" type="password" autocomplete="current-password" placeholder="ADMIN_TOKEN" data-autofocus>
+        <ul class="auth-perks"><li>Xem vai trò từng máy: CSDL chính / dự phòng, quyền ghi</li><li>RabbitMQ, hàng đợi email, vé bán gần đây, đối soát</li><li>Chạy các thí nghiệm phân tán</li></ul>
+        <p class="hint">Mã nằm trong <code>deploy/cluster.env</code> (ADMIN_TOKEN). Tài khoản khách hàng không vào được trang này.</p>`}
+      <div class="field-err" id="lgErr" role="alert"></div>
+      <div class="actions" style="margin-top:16px"><button class="btn ghost" type="button" id="lgCancel">Huỷ</button><button class="btn" id="lgSubmit">${role === 'customer' ? 'Đăng nhập' : 'Vào trang quản trị'}</button></div>
+    </form>`);
+  $('modalBox').querySelectorAll('[data-role]').forEach((b) => (b.onclick = () => openLogin(b.dataset.role)));
+  $('lgCancel').onclick = () => closeModal();
+  $('loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const err = (m) => ($('lgErr').textContent = m);
+    if (role === 'customer') {
+      const name = $('lgName').value.trim(), email = $('lgEmail').value.trim();
+      if (!name) return err('Nhập họ tên.');
+      if (!EMAIL_RE.test(email)) return err('Email chưa đúng định dạng (ví dụ ban@example.com).');
+      store.setProfile({ name, email });
+      try { localStorage.setItem('ptit-cinema-login', '1'); } catch {}
+      closeModal(); renderAuth(); toast(`Xin chào ${name}`);
+      if (location.hash.startsWith('#/ve')) route();
+      return;
+    }
+    const tk = $('lgToken').value.trim();
+    if (!tk) return err('Nhập mã quản trị.');
+    $('lgSubmit').disabled = true; err('');
+    let st = 0;
+    try { st = (await fetch('/admin/status', { cache: 'no-store', headers: { 'X-Admin-Token': tk } })).status; } catch {}
+    $('lgSubmit').disabled = false;
+    if (st === 200) {
+      try { sessionStorage.setItem(ADMIN_KEY, tk); } catch {}
+      closeModal(); renderAuth(); toast('Đã đăng nhập quản trị'); location.href = '/admin';
+    } else err(st === 401 ? 'Sai mã quản trị.' : st === 403 ? 'Trang quản trị đang tắt (chưa đặt ADMIN_TOKEN).' : 'Chưa kiểm tra được mã, thử lại sau giây lát.');
+  };
+}
+renderAuth();
+
+function updateMe() {
+  const n = store.get().length;
+  $('meCount').hidden = !n;
+  $('meCount').textContent = n;
 }
 
 // ---------------------------------------------------------------------------------------------
 let cur = null; // { id, showtime, seats: Map(code -> seat), selected: Set(code), busy, sig, hold: Set(code) đang giữ cho mình }
 
+// Nút quay lại từ trang chọn ghế: về trang chi tiết phim nếu biết phim, không thì về lịch chiếu
+function backFilm() { const name = cur?.showtime?.movieName || showtimeIndex[cur?.id]?.movieName; return name ? { name, id: meta(name).id } : null; }
+const backHref = () => { const b = backFilm(); return b?.id ? `#/phim/${encodeURIComponent(b.id)}` : '#/lich-chieu'; };
+const backLabel = () => { const b = backFilm(); return b?.id ? b.name : 'Lịch chiếu'; };
+
 async function showtimePage(id) {
   cur = { id, showtime: null, seats: new Map(), selected: new Set(), busy: false, sig: '', live: false };
-  $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="skeleton" aria-busy="true"></div>`;
+  $('view').innerHTML = `<div class="page"><a class="back" href="${backHref()}">${icon('left', 'sm')}${esc(backLabel())}</a><div class="skeleton" aria-busy="true"></div></div>`;
   connectLive(cur);
   await loadSeats(true);
   waitTurn(id).catch(() => {}); // suất đang mở bán theo hàng chờ -> vào hàng ngay khi mở trang
@@ -637,7 +1663,7 @@ async function loadSeats(first) {
     if (first) renderBooking(); else renderSeats();
   } else if (first) {
     const text = status === 404 ? 'Suất chiếu này không còn tồn tại.' : 'Chưa tải được sơ đồ ghế — trang sẽ tự thử lại.';
-    $('view').innerHTML = `<a class="back" href="#/">← Tất cả phim</a><div class="empty">${esc(text)}<br><br><button class="btn ghost" onclick="route()">Thử lại ngay</button></div>`;
+    $('view').innerHTML = `<div class="page"><a class="back" href="${backHref()}">${icon('left', 'sm')}${esc(backLabel())}</a><div class="empty">${esc(text)}<br><br><button class="btn ghost" type="button" onclick="route()">Thử lại ngay</button></div></div>`;
     if (status !== 404) pollTimer = setTimeout(() => { if (cur === me) loadSeats(true); }, 5000);
     return;
   }
@@ -652,8 +1678,11 @@ async function loadSeats(first) {
 function renderBooking() {
   const st = cur.showtime, mv = meta(st.movieName), cfg = priceCfg(st);
   const profile = store.profile();
-  $('view').innerHTML = `
-    <a class="back" href="#/">← Tất cả phim</a>
+  $('view').innerHTML = `<div class="page">
+    <a class="back" href="${backHref()}">${icon('left', 'sm')}${esc(backLabel())}</a>
+    <div class="st-head">${pic(st.movieName)}<div><h1>${esc(st.movieName)}</h1>
+      <div class="meta"><span><b style="color:#fff">${esc(st.showTime)}</b> · ${esc(longDate(st.startsAt))}</span><span>${esc(st.room)}</span><span>${esc(mv.age)}</span><span>${mv.minutes} phút</span></div></div></div>
+    <ol class="steps" aria-label="Các bước đặt vé"><li class="on" aria-current="step">Chọn ghế</li><li>Thanh toán</li><li>Nhận vé QR</li></ol>
     <div class="booking">
       <section class="panel" aria-labelledby="pickTitle">
         <h2 id="pickTitle">Chọn ghế</h2>
@@ -662,14 +1691,14 @@ function renderBooking() {
         <div class="legend">
           <span><i style="background:var(--seat)"></i>Thường ${money(cfg.priceNormal)}</span>
           ${cfg.vipRows ? `<span><i style="background:var(--seat-vip)"></i>VIP (hàng ${esc(cfg.vipRows.split('').join(', '))}) ${money(cfg.priceVip)}</span>` : ''}
-          <span><i style="background:var(--red);box-shadow:0 0 0 2px #fff inset"></i>Đang chọn</span>
-          <span><i style="background:repeating-linear-gradient(135deg,#2a2431 0 3px,#1f1b25 3px 6px);border:1px dashed #4b4356">⏳</i>Đang được giữ</span>
-          <span><i style="background:var(--seat-sold);border:1px dashed #3e3746;color:#6f6679">✕</i>Đã bán</span>
+          <span><i style="background:var(--acc);box-shadow:0 0 0 2px #fff inset"></i>Đang chọn</span>
+          <span><i style="background:repeating-linear-gradient(135deg,#232833 0 3px,#191d25 3px 6px);border:1px dashed #3a414d">⏳</i>Đang được giữ</span>
+          <span><i style="background:var(--seat-sold);border:1px dashed #2c323d;color:#4b5260">✕</i>Đã bán</span>
         </div>
         <div class="live" id="live" aria-live="polite"></div>
       </section>
       <aside class="panel sum" aria-labelledby="sumTitle">
-        <div style="display:flex;gap:14px">${poster(st.movieName, true)}
+        <div class="sum-film">${pic(st.movieName)}
           <div><h3 id="sumTitle">${esc(st.movieName)}</h3><div class="muted" style="font-size:13px">${esc(mv.genre)} · ${mv.minutes} phút</div></div>
         </div>
         <dl>
@@ -687,7 +1716,7 @@ function renderBooking() {
         <div class="msg" id="msg" role="alert"></div>
         <div class="hint">Tối đa ${MAX_SEATS} ghế mỗi lần. Ghế được giữ cho bạn 5 phút để thanh toán (được giữ hết hoặc không ghế nào). Sau khi thanh toán, vé được gửi tới email trên.</div>
       </aside>
-    </div>`;
+    </div></div>`;
   $('name').addEventListener('input', updateSummary);
   $('email').addEventListener('input', () => { $('email').removeAttribute('aria-invalid'); $('emailErr').textContent = ''; updateSummary(); });
   $('email').addEventListener('blur', () => {
@@ -862,7 +1891,7 @@ function openCheckout(hold, email) {
       <legend>Phương thức thanh toán</legend>
       ${PAY_METHODS.map((m, i) => `<label><input type="radio" name="pay" value="${m.id}" ${i === 0 ? 'checked' : ''}> ${esc(m.label)}</label>`).join('')}
     </fieldset>
-    <div class="hint">Đây là thanh toán <b>mô phỏng</b> cho đồ án: không nhập thông tin thẻ và không trừ tiền thật.</div>
+    <div class="hint">Thanh toán <b>mô phỏng</b>: không cần nhập thông tin thẻ và không trừ tiền thật.</div>
     <div class="msg" id="coMsg" role="alert"></div>
     <div style="display:flex;gap:10px;margin-top:6px">
       <button class="btn ghost" id="coCancel">Huỷ giữ ghế</button>
@@ -1029,20 +2058,23 @@ const fmtTime = (iso) => { try { return new Date(iso).toLocaleString('vi-VN', { 
 
 async function ticketsPage() {
   const list = store.get();
-  $('view').innerHTML = `
-    <h1>Vé của tôi</h1>
-    <p class="muted" style="margin-top:0">Vé đặt trên trình duyệt này hiện bên dưới. Đổi máy hoặc đã xoá dữ liệu trình duyệt? Nhập <b>email</b> và <b>một mã vé</b> (trong email xác nhận) để lấy lại mọi vé của bạn.</p>
-    <form class="lookup2" id="lookup" role="search">
-      <label class="sr-only" for="lkEmail">Email đặt vé</label>
-      <input id="lkEmail" type="email" placeholder="Email đặt vé" autocomplete="email" value="${esc(store.profile().email)}">
-      <label class="sr-only" for="code">Mã vé</label>
-      <input id="code" placeholder="Mã vé, ví dụ 3f2a9c1e-…" autocomplete="off">
-      <button class="btn">Tra cứu</button>
-    </form>
-    <p class="hint" style="margin:0 0 18px">Chỉ nhập mã vé (bỏ trống email) để xem nhanh một vé.</p>
+  $('view').innerHTML = `<div class="page">
+    <h1 class="page-t">Vé của tôi</h1>
+    <p class="muted" style="margin:0;max-width:70ch">Vé đặt trên trình duyệt này hiện bên dưới, trạng thái được kiểm tra lại với hệ thống.</p>
+    <section class="lookup-card" aria-labelledby="lkTitle">
+      <h2 id="lkTitle">Tra cứu vé</h2>
+      <p class="muted">Đổi máy hoặc đã xoá dữ liệu trình duyệt? Nhập <b>email</b> và <b>một mã vé</b> (trong email xác nhận) để lấy lại mọi vé của bạn. Chỉ nhập mã vé để xem nhanh một vé.</p>
+      <form class="lookup2" id="lookup" role="search">
+        <label class="sr-only" for="lkEmail">Email đặt vé</label>
+        <input id="lkEmail" type="email" placeholder="Email đặt vé" autocomplete="email" value="${esc(store.profile().email)}">
+        <label class="sr-only" for="code">Mã vé</label>
+        <input id="code" placeholder="Mã vé, ví dụ 3f2a9c1e-…" autocomplete="off">
+        <button class="btn">Tra cứu</button>
+      </form>
+    </section>
     <div id="found" aria-live="polite"></div>
     ${list.length ? `<div class="tickets" id="mine">${list.map((t, i) => ticketHtml({ ...t, price: t.price }, `<span class="badge wait" id="b${i}">Đang kiểm tra…</span>`)).join('')}</div>`
-      : `<div class="empty">Bạn chưa đặt vé nào trên trình duyệt này.<br><br><a class="btn" href="#/">Xem phim đang chiếu</a></div>`}`;
+      : `<div class="empty">${icon('ticket')}Bạn chưa đặt vé nào trên trình duyệt này.<br><br><a class="btn" href="#/">Xem phim đang chiếu</a></div>`}</div>`;
   if (!Object.keys(showtimeIndex).length) loadShowtimes();
 
   $('lookup').addEventListener('submit', async (e) => {
