@@ -378,7 +378,13 @@
   .steps li.on::before { background: var(--acc); border-color: var(--acc); color: #fff; }
   .booking { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; align-items: start; }
   .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
-  .sum { position: sticky; top: calc(var(--head) + 18px); }
+  .sum { position: sticky; top: calc(var(--head) + 18px); max-height: calc(100dvh - var(--head) - 36px); overflow: auto; padding-bottom: 0; }
+  .sum-act { position: sticky; bottom: 0; margin: 14px -24px 0; padding: 4px 24px 20px; background: linear-gradient(180deg, rgba(20, 24, 32, 0), var(--card) 14px); }
+  .btn.idle { background: #1f3326; color: #b7d3c0; box-shadow: none; }
+  .btn.idle:hover { background: #26402f; }
+  .seats.nudge { animation: nudge .5s; border-radius: 12px; }
+  @keyframes nudge { 0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); } 40% { box-shadow: 0 0 0 4px rgba(34, 197, 94, .55); } }
+  .seatbar { display: none; }
   .screen { position: relative; height: 46px; margin: 0 auto 30px; max-width: 560px; text-align: center; font-size: 11px; letter-spacing: .3em; color: var(--muted); padding-top: 18px; }
   .screen::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 14px; border-top: 3px solid var(--acc); border-radius: 50% 50% 0 0 / 100% 100% 0 0; filter: drop-shadow(0 -6px 14px rgba(34, 197, 94, .6)); }
   .screen::after { content: ""; position: absolute; left: 8%; right: 8%; top: 4px; height: 60px; background: radial-gradient(60% 100% at 50% 0%, rgba(34, 197, 94, .12), transparent 70%); pointer-events: none; }
@@ -550,7 +556,13 @@
     .dt-head h1 { font-size: 25px; }
     .dt-body { grid-template-columns: 1fr; padding: 28px 16px 0; }
     .booking { grid-template-columns: 1fr; }
-    .sum { position: static; }
+    .sum { position: static; max-height: none; overflow: visible; }
+    .sum-act { position: static; background: none; }
+    .seatbar:not([hidden]) { display: flex; align-items: center; gap: 12px; position: fixed; left: 12px; right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); z-index: var(--z-header); padding: 10px 10px 10px 16px; border-radius: 16px; background: rgba(21, 25, 34, .96); border: 1px solid var(--line); box-shadow: 0 16px 40px -10px rgba(0, 0, 0, .8); }
+    .seatbar div { flex: 1; min-width: 0; display: grid; font-size: 13px; }
+    .seatbar b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
+    .seatbar small { color: var(--acc); font-weight: 700; font-size: 14px; }
+    .seatbar .btn { width: auto; margin: 0; padding: 11px 18px; font-size: 14px; }
     .panel { padding: 16px 10px; }
     .sum { padding: 18px 16px; }
     .seat { width: 32px; height: 32px; font-size: 11px; }
@@ -1512,6 +1524,8 @@ async function showtimePage(id) {
   cur = { id, showtime: null, seats: new Map(), selected: new Set(), busy: false, sig: '', live: false };
   $('view').innerHTML = `<div class="page"><a class="back" href="${backHref()}">${icon('left', 'sm')}${esc(backLabel())}</a><div class="skeleton" aria-busy="true"></div></div>`;
   connectLive(cur);
+  // Danh mục phim (poster, thể loại) cho ô tóm tắt khi mở thẳng link suất chiếu; không chặn quá 1,5 s
+  await Promise.race([loadFilms().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   await loadSeats(true);
   waitTurn(id).catch(() => {}); // suất đang mở bán theo hàng chờ -> vào hàng ngay khi mở trang
 }
@@ -1706,24 +1720,34 @@ function renderBooking() {
           <dt>Phòng</dt><dd>${esc(st.room)}</dd>
           <dt>Ghế</dt><dd><div class="chips" id="chips"><span class="muted">Chưa chọn</span></div></dd>
         </dl>
-        <div class="total"><span>Tổng cộng</span><b id="total" aria-live="polite">0 đ</b></div>
         <label for="name">Họ tên người nhận vé</label>
         <input id="name" maxlength="100" placeholder="Ví dụ: Nguyễn Văn An" autocomplete="name" value="${esc(profile.name)}">
         <label for="email">Email nhận vé</label>
         <input id="email" type="email" maxlength="254" placeholder="ban@example.com" autocomplete="email" inputmode="email" value="${esc(profile.email)}" aria-describedby="emailErr">
         <div class="field-err" id="emailErr" aria-live="polite"></div>
-        <button class="btn" id="bookBtn" disabled>Chọn ghế để đặt vé</button>
-        <div class="msg" id="msg" role="alert"></div>
         <div class="hint">Tối đa ${MAX_SEATS} ghế mỗi lần. Ghế được giữ cho bạn 5 phút để thanh toán (được giữ hết hoặc không ghế nào). Sau khi thanh toán, vé được gửi tới email trên.</div>
+        <div class="sum-act">
+          <div class="total"><span>Tổng cộng</span><b id="total" aria-live="polite">0 đ</b></div>
+          <button class="btn idle" id="bookBtn" type="button">Chọn ghế để đặt vé</button>
+          <div class="msg" id="msg" role="alert"></div>
+        </div>
       </aside>
+      <div class="seatbar" id="seatBar" hidden><div><b id="sbSeats"></b><small id="sbTotal"></small></div><button class="btn" type="button" id="sbBtn">Tiếp tục</button></div>
     </div></div>`;
-  $('name').addEventListener('input', updateSummary);
+  $('name').addEventListener('input', () => { if (/họ tên/.test($('msg').textContent)) $('msg').className = 'msg'; updateSummary(); });
   $('email').addEventListener('input', () => { $('email').removeAttribute('aria-invalid'); $('emailErr').textContent = ''; updateSummary(); });
   $('email').addEventListener('blur', () => {
     const v = $('email').value.trim();
     if (v && !EMAIL_RE.test(v)) { $('email').setAttribute('aria-invalid', 'true'); $('emailErr').textContent = 'Email chưa đúng định dạng'; }
   });
   $('bookBtn').addEventListener('click', book);
+  fitSum();
+  $('sbBtn').addEventListener('click', () => {
+    const name = $('name').value.trim(), email = $('email').value.trim();
+    if (name && EMAIL_RE.test(email)) return book();
+    $('name').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    (name ? $('email') : $('name')).focus({ preventScroll: true });
+  });
   // Một trình nghe cho cả sơ đồ (ghế được vẽ lại khi cập nhật trực tiếp)
   $('seats').addEventListener('click', (e) => { const b = e.target.closest('.seat'); if (b && !b.disabled) toggleSeat(b.dataset.code); });
   renderSeats();
@@ -1781,6 +1805,15 @@ function orphanSeats() {
   return bad;
 }
 
+// Khung tóm tắt vừa khít phần màn hình còn lại -> nút đặt vé (dính ở đáy khung) luôn nhìn thấy, kể cả khi chưa cuộn
+function fitSum() {
+  const el = document.querySelector('.sum');
+  if (!el || innerWidth <= 900) return;
+  el.style.maxHeight = `${Math.max(320, innerHeight - Math.max(el.getBoundingClientRect().top, 0) - 18)}px`;
+}
+addEventListener('scroll', fitSum, { passive: true });
+addEventListener('resize', fitSum);
+
 function updateSummary() {
   const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
   const sum = codes.reduce((t, c) => t + seatPrice(cur.showtime, c), 0);
@@ -1788,7 +1821,12 @@ function updateSummary() {
   $('total').textContent = money(sum);
   const name = $('name').value.trim(), email = $('email').value.trim();
   const btn = $('bookBtn');
-  btn.disabled = cur.busy || !codes.length || !name || !EMAIL_RE.test(email);
+  btn.disabled = !!cur.busy;
+  btn.classList.toggle('idle', !codes.length || !name || !EMAIL_RE.test(email));
+  // Thanh dưới đáy (điện thoại): luôn thấy ghế đã chọn + tổng tiền + nút tiếp tục khi đang xem sơ đồ
+  $('seatBar').hidden = !codes.length;
+  $('sbSeats').textContent = codes.length ? `${codes.length} ghế: ${codes.join(', ')}` : '';
+  $('sbTotal').textContent = money(sum);
   btn.classList.toggle('warn', !!cur.orphanAck);
   btn.textContent = cur.busy ? 'Đang giữ ghế…'
     : !codes.length ? 'Chọn ghế để đặt vé'
@@ -1806,7 +1844,20 @@ function showMsg(kind, html) {
 async function book() {
   const userName = $('name').value.trim(), email = $('email').value.trim();
   const codes = [...cur.selected].sort((a, b) => sortSeats({ seatCode: a }, { seatCode: b }));
-  if (!userName || !EMAIL_RE.test(email) || !codes.length || cur.busy) return;
+  if (cur.busy) return;
+  // Thiếu thông tin: chỉ rõ cần làm gì thay vì để nút "chết"
+  if (!codes.length) {
+    showMsg('warn', 'Bạn chưa chọn ghế. Bấm vào ghế trống trên sơ đồ (tối đa ' + MAX_SEATS + ' ghế).');
+    $('seats').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    $('seats').classList.remove('nudge'); void $('seats').offsetWidth; $('seats').classList.add('nudge');
+    return;
+  }
+  if (!userName) { showMsg('warn', 'Nhập họ tên người nhận vé.'); $('name').focus(); return; }
+  if (!EMAIL_RE.test(email)) {
+    $('email').setAttribute('aria-invalid', 'true'); $('emailErr').textContent = email ? 'Email chưa đúng định dạng' : 'Nhập email để nhận vé QR';
+    $('email').focus(); return;
+  }
+  $('msg').className = 'msg';
 
   // Cảnh báo ghế lẻ: bấm lần nữa để vẫn đặt (có lúc không tránh được, ví dụ hàng gần kín)
   const orphans = orphanSeats();
