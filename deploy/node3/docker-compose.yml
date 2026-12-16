@@ -91,15 +91,26 @@ services:
       MP_SMTP_DISABLE_RDNS: "true"
     ports: ["${BIND_IP:-0.0.0.0}:8025:8025", "${BIND_IP:-0.0.0.0}:1025:1025"]
 
-  frontend-lb:
+  # Cổng vào của khách. Danh sách gateway (GW_SERVERS) do cluster.mjs scale-gateway tính; chưa đặt thì dùng 2 gateway gốc.
+  frontend-lb: &lb
     image: nginx:1.27-alpine
     container_name: frontend-lb
     restart: unless-stopped
     environment:
       NODE1_IP: ${NODE1_IP}
       NODE2_IP: ${NODE2_IP}
+      GW_SERVERS: ${GW_SERVERS:-server ${NODE1_IP}:3000 max_fails=0; server ${NODE2_IP}:3100 max_fails=0;}
+      # Giới hạn yêu cầu/giây của MỖI địa chỉ IP khách (chống một IP spam). Tập dượt tải từ 1 laptop: cluster.mjs lb-rate
+      API_RATE: ${API_RATE:-200}
     volumes: [./frontend.conf.template:/etc/nginx/templates/default.conf.template:ro]
     ports: ["8090:80"]
+
+  # Bộ cân bằng tải DỰ PHÒNG (cùng cấu hình, cổng 8091): bản thứ nhất chết thì khách vào địa chỉ này.
+  # Chạy thật: đặt 2 bản trên 2 máy khác nhau và trỏ DNS / IP ảo (keepalived) tới cả hai.
+  frontend-lb-b:
+    <<: *lb
+    container_name: frontend-lb-b
+    ports: ["8091:80"]
 
 volumes:
   pg_inv_witness:

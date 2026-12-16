@@ -8,6 +8,8 @@
 //   node deploy/cluster.mjs doctor                              kiểm tra máy: Docker, RAM, cổng, IP, đồng hồ (= clusterctl doctor)
 //   node deploy/cluster.mjs failback                            (trên MÁY 1) đưa Primary về lại máy 1 sau demo failover
 //   node deploy/cluster.mjs scale <N> [1|2|all]                 chạy N bản booking-service (1 laptop: mặc định cả 2 máy)
+//   node deploy/cluster.mjs scale-gateway <1..5> [1|2|3|all]    chạy N gateway MỖI MÁY (cổng 3000.. / 3100..) và nạp lại bộ cân bằng tải (máy 3)
+//   node deploy/cluster.mjs lb-rate <yêu cầu/giây>              đổi giới hạn yêu cầu/giây của MỖI IP ở bộ cân bằng tải (mặc định 200; tập dượt tải từ 1 laptop: nâng lên)
 //   node deploy/cluster.mjs policy                              (trên MÁY 1) áp lại policy RabbitMQ: giới hạn giao lại + hàng đợi thư hỏng
 //   node deploy/cluster.mjs isolate                             (1 laptop) cắt mạng máy 1, bấm Enter để nối lại; heal: nối lại thủ công
 //   node deploy/cluster.mjs sync on|off                         (1 laptop) bật/tắt commit đồng bộ lúc chạy (demo mất vé khi cắt mạng)
@@ -57,7 +59,37 @@ export function readEnv() {
     env.REDIS_PASSWORD = demoRedisPassword(env.NODE1_IP, env.NODE2_IP, env.NODE3_IP);
     fs.appendFileSync(ENV_FILE, `REDIS_PASSWORD=${env.REDIS_PASSWORD}\n`);
   }
+  applyGatewayEnv(env);
   return env;
+}
+
+// ---- Nhiều gateway mỗi máy: máy 1 cổng 3000.., máy 2 cổng 3100.. (deploy/nodeN/docker-compose.yml: api-gateway, api-gateway-2..5)
+export const MAX_GW = 5;
+export function gwServers(env, k) {
+  const one = (ip, base) => Array.from({ length: k }, (_, i) => `server ${ip}:${base + i} max_fails=0;`);
+  return [...one(env.NODE1_IP, 3000), ...one(env.NODE2_IP, 3100)].join(' ');
+}
+// Biến cho docker compose (độ ưu tiên cao hơn --env-file): số gateway mỗi máy + danh sách máy chủ cho nginx
+function applyGatewayEnv(env) {
+  const k = Math.min(MAX_GW, Math.max(1, Number(env.GW_PER_NODE) || 1));
+  env.GW_PER_NODE = String(k);
+  process.env.GW_PER_NODE = env.GW_PER_NODE;
+  process.env.GW_SERVERS = gwServers(env, k);
+}
+function setEnvKey(key, value) {
+  const txt = fs.readFileSync(ENV_FILE, 'utf8');
+  const re = new RegExp(`^${key}=.*$`, 'm');
+  fs.writeFileSync(ENV_FILE, re.test(txt) ? txt.replace(re, `${key}=${value}`) : txt.replace(/\s*$/, '\n') + `${key}=${value}\n`);
+}
+const gwExtras = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => `api-gateway-${from + i}`);
+// Đích thu số liệu Prometheus của mọi gateway (file_sd: Prometheus tự đọc lại khi file đổi)
+function writeGatewayTargets(env) {
+  const t = path.join(DIR, 'obs', 'targets');
+  fs.mkdirSync(t, { recursive: true });
+  const k = Number(env.GW_PER_NODE) || 1;
+  const groups = [1, 2].flatMap((node) => Array.from({ length: k }, (_, i) =>
+    ({ targets: [`${env[`NODE${node}_IP`]}:${(node === 1 ? 3000 : 3100) + i}`], labels: { node: `node${node}`, gw: String(i + 1) } })));
+  fs.writeFileSync(path.join(t, 'gateway.json'), JSON.stringify(groups, null, 2));
 }
 
 const rehearsal = (env) => env.NODE1_IP === env.NODE2_IP && env.NODE2_IP === env.NODE3_IP;
@@ -200,6 +232,8 @@ if (cmd === 'ip') {
   const list = nodes(args[0]);
   for (const n of list) {
     await composeUp(env, n, args.includes('--no-build') ? [] : ['--build']);
+    // Gateway thêm (profile scale) không tự lên theo `up`: bật theo GW_PER_NODE trong cluster.env
+    if ((n === '1' || n === '2') && Number(env.GW_PER_NODE) > 1) compose(env, n, 'up', '-d', '--no-deps', '--no-build', ...gwExtras(2, Number(env.GW_PER_NODE)));
     if (list.length > 1 && GATE[n]) await waitHealthy(GATE[n]);
   }
   // Sau nút cuối cùng của lượt này: lúc đó RabbitMQ đã đủ đa số để chạy hẳn
@@ -209,7 +243,7 @@ if (cmd === 'ip') {
   console.log('\nXem trạng thái cả cụm: node deploy/clusterctl.mjs status   (theo dõi liên tục: watch)');
 } else if (cmd === 'down') {
   const env = readEnv();
-  for (const n of nodes(args[0]).reverse()) compose(env, n, 'down', ...(args.includes('--wipe') ? ['-v'] : []));
+  for (const n of nodes(args[0]).reverse()) compose(env, n, '--profile', 'scale', 'down', ...(args.includes('--wipe') ? ['-v'] : []));
   // Xoá sạch cả 2 máy dữ liệu = CSDL mới hoàn toàn (system identifier khác) -> bản sao lưu cũ không còn khớp, xoá theo
   const wiped = nodes(args[0]);
   if (args.includes('--wipe') && wiped.includes('1') && wiped.includes('2')) {
@@ -338,7 +372,7 @@ if (cmd === 'ip') {
     const t = path.join(DIR, 'obs', 'targets');
     fs.mkdirSync(t, { recursive: true });
     const group = (node, port) => ({ targets: [`${env[`NODE${node}_IP`]}:${port}`], labels: { node: `node${node}` } });
-    fs.writeFileSync(path.join(t, 'gateway.json'), JSON.stringify([group(1, 3000), group(2, 3100)], null, 2));
+    writeGatewayTargets(env);
     fs.writeFileSync(path.join(t, 'pg-router.json'), JSON.stringify([group(1, 8008), group(2, 8018)], null, 2));
     // postgres-exporter: tài khoản riêng "monitor" (chỉ quyền pg_monitor), tạo trên CSDL chính -> nhân bản sang bản sao
     const monitorPw = env.MONITOR_DB_PASSWORD || crypto.randomBytes(12).toString('hex');
@@ -535,6 +569,52 @@ if (cmd === 'ip') {
   const list = which === 'all' ? ['1', '2'] : ['1', '2'].includes(which) ? [which] : (console.error('Chọn máy: 1, 2 hoặc all'), process.exit(1));
   for (const node of list) compose(env, node, 'up', '-d', '--no-build', '--no-recreate', '--scale', `booking-service=${n}`, 'booking-service');
   console.log(`Đã đặt ${n} bản booking-service trên máy ${list.join(', ')}. Kiểm tra: trang quản trị → Thí nghiệm → Tải đặt vé song song (cột "Bản booking-service").`);
+} else if (cmd === 'scale-gateway') {
+  // Mở rộng ngang cổng vào: N gateway mỗi máy. Bộ cân bằng tải (Node 3) chia theo "ít kết nối dở nhất" và tự loại bản chết.
+  // Thứ tự an toàn: tăng -> dựng gateway mới (máy 2 trước, máy 1 sau) rồi mới nạp lại LB; giảm -> nạp LB trước rồi mới tắt bớt.
+  const env = readEnv();
+  const n = Number(args[0]);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_GW) { console.error(`Cách dùng: node deploy/cluster.mjs scale-gateway <1..${MAX_GW}> [1|2|3|all]`); process.exit(1); }
+  const which = args[1] || (rehearsal(env) ? 'all' : '');
+  const list = which === 'all' ? ['2', '1', '3'] : ['1', '2', '3'].includes(which) ? [which] : (console.error('Chọn máy: 1, 2, 3 (bộ cân bằng tải) hoặc all'), process.exit(1));
+  const before = Number(env.GW_PER_NODE);
+  setEnvKey('GW_PER_NODE', n);
+  env.GW_PER_NODE = String(n);
+  applyGatewayEnv(env);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reloadLb = async () => {
+    for (const svc of ['frontend-lb-b', 'frontend-lb']) { compose(env, '3', 'up', '-d', '--no-deps', '--force-recreate', svc); await sleep(1500); }
+    console.log(`✔ Bộ cân bằng tải đã nạp ${2 * n} gateway (${n} mỗi máy)`);
+  };
+  const waitGateways = async (node) => {
+    for (let i = 0; i < n; i++) {
+      const url = `http://${local(env[`NODE${node}_IP`])}:${(node === '1' ? 3000 : 3100) + i}/health`;
+      let ok = false;
+      for (let t = 0; t < 45 && !ok; t++) {
+        ok = await fetch(url, { signal: AbortSignal.timeout(1500) }).then((r) => r.ok).catch(() => false);
+        if (!ok) await sleep(2000);
+      }
+      console.log(`${ok ? '✔' : '✘'} gateway máy ${node} #${i + 1} (${url})`);
+    }
+  };
+  if (n < before && list.includes('3')) await reloadLb();
+  for (const node of list.filter((x) => x !== '3')) {
+    // rm -s không kèm tên dịch vụ sẽ dừng CẢ máy -> chỉ gọi khi có bản thừa để tắt
+    if (n < MAX_GW) compose(env, node, 'rm', '-sf', ...gwExtras(n + 1, MAX_GW));
+    compose(env, node, 'up', '-d', '--no-deps', '--no-build', 'api-gateway', ...gwExtras(2, n));
+    await waitGateways(node);
+  }
+  if (n >= before && list.includes('3')) await reloadLb();
+  if (fs.existsSync(path.join(DIR, 'obs', 'targets'))) { writeGatewayTargets(env); console.log('✔ Prometheus: đã cập nhật danh sách đích gateway'); }
+  console.log(`Xong: ${n} gateway mỗi máy. Xem: trang quản trị → Bản đồ cụm. Đo phân tán tải: node deploy/test/spread.mjs`);
+} else if (cmd === 'lb-rate') {
+  const env = readEnv();
+  const r = Number(args[0]);
+  if (!Number.isInteger(r) || r < 10 || r > 1_000_000) { console.error('Cách dùng: node deploy/cluster.mjs lb-rate <10..1000000>   (yêu cầu/giây cho MỖI IP; mặc định 200)'); process.exit(1); }
+  setEnvKey('API_RATE', r);
+  process.env.API_RATE = String(r);
+  for (const svc of ['frontend-lb-b', 'frontend-lb']) { compose(env, '3', 'up', '-d', '--no-deps', '--force-recreate', svc); await new Promise((res) => setTimeout(res, 1500)); }
+  console.log(`Giới hạn mỗi IP: ${r} yêu cầu/giây trên cả 2 bộ cân bằng tải (:8090, :8091).${r > 200 ? ' Nhớ đặt lại 200 sau khi đo: node deploy/cluster.mjs lb-rate 200' : ''}`);
 } else if (cmd === 'policy') {
   process.exit((await applyRabbitPolicy()) ? 0 : 1);
 } else if (cmd === 'status' || cmd === 'doctor') {

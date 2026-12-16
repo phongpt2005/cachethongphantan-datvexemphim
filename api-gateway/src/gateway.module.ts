@@ -8,6 +8,8 @@ import { LabController } from './lab.controller';
 import { SeatEventsController } from './seat-events.controller';
 import { AdminController } from './admin.controller';
 import { AdminLabController } from './admin-lab.controller';
+import { DrillController } from './drill.controller';
+import { ClusterMapController, ClusterStatusController, LoadController } from './cluster-map.controller';
 
 function resolveProto(fileName: string): string {
   const candidatePaths = [
@@ -46,7 +48,7 @@ const bookingProtoPath = process.env.BOOKING_PROTO_PATH || resolveProto('booking
       },
     ]),
   ],
-  controllers: [GatewayController, LabController, SeatEventsController, AdminController, AdminLabController],
+  controllers: [GatewayController, LabController, SeatEventsController, AdminController, AdminLabController, DrillController, ClusterMapController, ClusterStatusController, LoadController],
   providers: [GatewayService],
 })
 export class GatewayModule {}

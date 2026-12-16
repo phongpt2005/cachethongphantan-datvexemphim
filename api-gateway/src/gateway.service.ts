@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, Inject, HttpException, HttpStatus } from '@nestjs/common';
+import { Injectable, OnModuleInit, OnModuleDestroy, Inject, HttpException, HttpStatus } from '@nestjs/common';
 import type { Response } from 'express';
 import { ClientGrpc } from '@nestjs/microservices';
 import { Metadata } from '@grpc/grpc-js';
@@ -41,6 +41,10 @@ const QUEUE_SECRET = process.env.QUEUE_SECRET || process.env.ADMIN_TOKEN || 'dev
 const QUEUE_TICKET_TTL_S = 2 * 3600;
 // Trần số người cho vào mỗi giây ở MỖI gateway (để demo thấy hàng chạy từ từ); thực tế còn bị chặn bởi chỗ trống
 const QUEUE_ADMIT_MAX_PER_S = Number(process.env.QUEUE_ADMIT_MAX_PER_S || 10);
+// Tự bật phòng chờ: một suất bị cắt tải dồn dập (đông hơn CSDL nhận được) thì gateway tự bật hàng chờ cho suất đó,
+// và tự tắt khi hết đông. Số lần cắt tải trong 5 giây trên MỘT gateway để kích hoạt; thời gian yên tĩnh để tắt.
+const AUTO_QUEUE_SHEDS = Number(process.env.AUTO_QUEUE_SHEDS || 20);
+const AUTO_QUEUE_IDLE_MS = Number(process.env.AUTO_QUEUE_IDLE_MS || 60000);
 const sign = (payload: string) => crypto.createHmac('sha256', QUEUE_SECRET).update(payload).digest('base64url').slice(0, 22);
 
 // Hạn chót cho mỗi lời gọi gRPC: dịch vụ chết thì lỗi sau vài giây chứ không treo request mãi mãi.
@@ -55,7 +59,7 @@ const MAX_INFLIGHT_WRITES = Number(process.env.MAX_INFLIGHT_WRITES || 48);
 const PROBE = '__probe__';
 
 @Injectable()
-export class GatewayService implements OnModuleInit {
+export class GatewayService implements OnModuleInit, OnModuleDestroy {
   private inventoryGrpc: InventoryGrpcService;
   private bookingGrpc: BookingGrpcService;
   private readonly hostname = os.hostname();
@@ -240,7 +244,54 @@ export class GatewayService implements OnModuleInit {
   }
 
   createHold(showtimeId: string, seatIds: string[], userName: string, email: string, requestId?: string) {
-    return this.bookingCall(() => call(this.bookingGrpc.createHold({ showtimeId, seatIds, userName, email, requestId: requestId || '' }, meta(), dl())));
+    return this.bookingCall(() => call(this.bookingGrpc.createHold({ showtimeId, seatIds, userName, email, requestId: requestId || '' }, meta(), dl())))
+      .catch((e) => {
+        if (e?.overload) this.noteShed(showtimeId);
+        throw e;
+      });
+  }
+
+  // ---- Tự bật / tắt phòng chờ theo lượng cắt tải
+  private shedTimes = new Map<string, number[]>();
+  private lastShed = new Map<string, number>();
+  private autoOn = new Map<string, number>(); // suất -> lúc gateway này đã tự bật
+  private noteShed(sid: string) {
+    const now = Date.now();
+    const arr = (this.shedTimes.get(sid) || []).filter((t) => now - t < 5000);
+    arr.push(now);
+    this.shedTimes.set(sid, arr);
+    this.lastShed.set(sid, now);
+    if (arr.length >= AUTO_QUEUE_SHEDS && !this.autoOn.has(sid)) {
+      this.autoOn.set(sid, now); // đánh dấu trước để các yêu cầu sau không bật lại lần nữa
+      this.shedTimes.delete(sid);
+      this.queueStatus(sid, 0)
+        .then((v) => (v.active ? null : this.queueSet(sid, true)))
+        .then(() => console.log(`[AUTO-QUEUE] ${sid}: ${arr.length} lượt bị cắt tải trong 5 giây -> tự bật phòng chờ`))
+        .catch((e) => {
+          this.autoOn.delete(sid);
+          console.log(`[AUTO-QUEUE] ${sid}: không bật được phòng chờ (${e?.message || e})`);
+        });
+    }
+  }
+  private autoOffTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [sid, at] of this.autoOn) {
+      const quietSince = Math.max(at, this.lastShed.get(sid) || 0);
+      if (now - quietSince < AUTO_QUEUE_IDLE_MS) continue;
+      // Còn người đang đứng trong hàng thì chưa tắt
+      this.queueStatus(sid, 0)
+        .then(async (v) => {
+          if (v.active && v.nextSeq > v.admittedUpto) return;
+          this.autoOn.delete(sid);
+          if (!v.active) return;
+          await this.queueSet(sid, false);
+          console.log(`[AUTO-QUEUE] ${sid}: hết đông ${Math.round(AUTO_QUEUE_IDLE_MS / 1000)} giây và hàng đã trống -> tự tắt phòng chờ`);
+        })
+        .catch(() => undefined);
+    }
+  }, 10_000);
+  onModuleDestroy() {
+    clearInterval(this.autoOffTimer);
   }
 
   confirmHold(holdId: string, paymentMethod: string) {

@@ -123,6 +123,8 @@ node demo/00-preflight.mjs                                     # kiểm tra toà
 | :--- | :--- | :--- | :--- |
 | Website đặt vé (Frontend LB) · Quản trị `/admin` · Hộp thư `:8025` | — | — | `:8090` |
 | API Gateway | `:3000` | `:3100` | — |
+| Gateway thêm (`scale-gateway`, tối đa 5 bản mỗi máy) | `:3001`–`:3004` | `:3101`–`:3104` | — |
+| Frontend LB dự phòng (cùng cấu hình) | — | — | `:8091` |
 | PostgreSQL inventory / booking | `:5501` / `:5502` | `:5511` / `:5512` | witness `:5503` / `:5504` |
 | pg-router status | `:8008/status` | `:8018/status` | — |
 | RabbitMQ UI (guest/guest) | `:15674` | `:15684` | `:15694` |
@@ -180,6 +182,9 @@ node deploy/cluster.mjs queue on <mã suất> --in=120    # ... và đặt giờ
 node deploy/cluster.mjs obs on                  # Prometheus (:9090) + Grafana (:3300) + Alertmanager (:9093) + exporter Postgres/Redis/RabbitMQ trên máy 2; obs off để tắt
 node deploy/cluster.mjs trace on                # trace phân tán: Jaeger (:16686) + bật OpenTelemetry ở 4 dịch vụ (khởi động lại lần lượt từng máy); trace off để tắt
 node deploy/cluster.mjs load                    # đo sức chịu giữ ghế bằng k6 (trong Docker): 10 → 80 lượt/giây, mỗi bậc 20 s
+node deploy/cluster.mjs scale-gateway 3         # 3 gateway MỖI MÁY (cổng 3000-3002 / 3100-3102), bộ cân bằng tải nạp lại và chia theo "ít kết nối dở nhất"; tối đa 5; scale-gateway 1 để về như cũ
+node deploy/cluster.mjs lb-rate 100000          # nâng giới hạn yêu cầu/giây của MỖI IP ở bộ cân bằng tải (mặc định 200) để đo tải từ 1 laptop; lb-rate 200 để trả lại
+node deploy/test/spread.mjs --users=400         # bắn N khách ảo vào :8090, báo mỗi gateway nhận bao nhiêu, tốc độ, p50/p95/p99, mã lỗi (--holds=10: thêm lượt giữ ghế thật)
 node deploy/test/proto-check.mjs                # buf breaking: đổi proto có phá tương thích với bản đang chạy không (--demo để xem nó bắt lỗi)
 node deploy/cluster.mjs backup                  # sao lưu đầy đủ 2 CSDL từ máy đang giữ CSDL chính (--type=diff|incr; backup info để liệt kê)
 node deploy/cluster.mjs restore-drill booking   # khôi phục thử vào container tạm, đo thời gian, so số vé với cụm thật (--to="2026-12-15 10:30:00+07")
@@ -199,6 +204,8 @@ Thêm `--json` để script khác đọc. Mã thoát: 0 khoẻ · 1 suy giảm �
 | Bulkhead tự thích nghi + Retry-After | gateway | Giới hạn yêu cầu ghi đồng thời tự điều chỉnh (AIMD theo độ trễ) trong [4, `MAX_INFLIGHT_WRITES`=48]; vượt thì 503 ngay kèm `Retry-After`, breaker không đếm. Đo trên laptop: 600 yêu cầu cùng lúc vào 1 suất → 0 lỗi 504, breaker vẫn đóng |
 | Breaker HALF_OPEN 1 yêu cầu + tự thử | gateway | Tách breaker ghi / đọc; mạch tự đóng nhờ yêu cầu thử nhẹ, không cần khách |
 | Ngân sách thử lại | gateway | Chỉ thử lại 503/mất kết nối, tối đa ~10% số yêu cầu |
+| Cắt tải qua LB trả 429, không phải 503 | gateway + Frontend LB | nginx coi 503 là "gateway hỏng" và loại gateway 10 s: đúng lúc đông, một lần cắt tải có chủ đích thành 502 hàng loạt. Qua LB (header `X-Via-LB`) cắt tải trả 429 + `Retry-After`; gọi thẳng gateway vẫn 503. `max_fails=3`, `least_conn`, `keepalive 64` |
+| Bản sao nginx cho phim và lịch chiếu | Frontend LB | `GET /films`, `/films/:id`, `/showtimes` lưu 3 s (`proxy_cache_lock`: một nút hỏi gateway dù có hàng nghìn người xem), gateway lỗi thì phát bản cũ (`use_stale`); header `X-Cache`. Sơ đồ ghế, giữ ghế, thanh toán, vé KHÔNG bao giờ qua cache |
 | LB không khuếch đại | Frontend LB | Chỉ chuyển máy khi chưa gửi được / 502 / 503; giữ `X-Request-Id` của client; 429 kèm `Retry-After` |
 | Cache có thế hệ + mốc WAL | inventory | Không ghi sơ đồ ghế cũ vào cache; bản sao chưa bắt kịp thì đọc CSDL chính |
 | Outbox theo hợp đồng thuê | booking-service | Không giữ giao dịch / khoá dòng trong lúc chờ RabbitMQ |

@@ -207,6 +207,15 @@ node deploy/cluster.mjs restore-drill booking
 **Đo sức chịu:** `node deploy/cluster.mjs load` (~2,5 phút). **Chỉ:** bảng mỗi bậc tải: tỉ lệ 201/409/503, p50/p95, và dòng kết luận *sức chịu ≈ X lượt/giây*. Trên Grafana thấy giới hạn tự thích nghi của bulkhead đi xuống khi độ trễ tăng, và 503 (cắt tải có chủ đích) xuất hiện **thay cho** 504.
 **Đổi proto an toàn:** `node deploy/test/proto-check.mjs --demo`. buf bắt được 3 thay đổi phá tương thích (đổi số trường, đổi kiểu). **Nói:** nâng cấp từng máy một thì luôn có lúc bản cũ gọi bản mới; lệnh này chặn những thay đổi làm việc đó vỡ.
 
+### Phần 12 — Đông khách: nhiều gateway, bản sao ở cổng vào (4 phút, bổ sung)
+**Nói:** khách chỉ biết một địa chỉ `:8090`. Phía sau, bộ cân bằng tải chia khách cho các gateway theo "ai đang ít việc nhất". Khi đông, ta thêm gateway bằng một lệnh; danh mục phim, lịch chiếu do nginx giữ bản sao 3 giây nên hàng chục nghìn người xem phim chỉ tốn vài lượt hỏi gateway.
+**Chuẩn bị:** trang quản trị, mục **Bản đồ cụm** mở sẵn. `node deploy/cluster.mjs lb-rate 100000` (mọi khách ảo ở đây cùng một IP nên phải nâng giới hạn mỗi IP).
+**Làm:** `node deploy/cluster.mjs scale-gateway 3` (khoảng 1 phút). **Chỉ:** Bản đồ cụm thêm *API Gateway #2, #3* ở cả hai máy, đèn xanh.
+**Làm tiếp:** `node deploy/test/spread.mjs --users=400 --seconds=20`. **Chỉ:** bảng *Phân tán theo gateway*: 6 gateway đều nhận yêu cầu; dòng *(nginx cache)* chiếm phần lớn vì phim và lịch chiếu được trả từ bản sao.
+**Bộ cân bằng tải chết thì sao:** `docker stop frontend-lb`, rồi mở `http://localhost:8091` (bộ cân bằng tải dự phòng, cùng cấu hình). Chạy thật: đặt 2 bản trên 2 máy và trỏ DNS/IP ảo tới cả hai.
+**Trả lại như cũ:** `node deploy/cluster.mjs scale-gateway 1` và `node deploy/cluster.mjs lb-rate 200`.
+**Nói thật về số đo:** cả cụm chạy chung 1 laptop, các gateway tranh cùng CPU nên thêm gateway **không** tăng tốc độ tổng (đo: 2 gateway ≈ 1 000 yêu cầu/giây, 6 gateway ≈ 580, cùng 400 khách ảo). Phân tán chỉ có ích khi mỗi gateway nằm trên máy riêng. Thứ tăng tốc rõ rệt trên 1 laptop là bản sao nginx: đọc phim và lịch chiếu từ ≈ 125 lên ≈ 1 000 yêu cầu/giây, độ trễ giữa từ 2,5 s xuống 0,14 s. Phần ghi (giữ ghế) vẫn đi về MỘT CSDL chính: đó là giới hạn thật, phòng chờ ảo (phần 9) sinh ra để xếp hàng trước nó.
+
 ### Kết thúc (1 phút)
 Mở trang quản trị: tổng vé, vé do mỗi máy xử lý, hộp thư đầy đủ email. Tóm tắt bằng lời: mọi sự cố vừa rồi, khách chỉ thấy vài chục giây chờ và không mất vé hay email nào.
 

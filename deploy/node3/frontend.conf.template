@@ -1,19 +1,23 @@
 # Frontend Load Balancer (chạy trên NODE 3): một địa chỉ duy nhất cho client,
 # chia đều yêu cầu cho API Gateway của cả 2 máy; máy nào chết thì tự né sang máy còn lại.
-limit_req_zone $binary_remote_addr zone=api_limit:10m rate=200r/s;
+limit_req_zone $binary_remote_addr zone=api_limit:10m rate=${API_RATE}r/s;
 
+# least_conn: yêu cầu mới đi tới gateway đang có ÍT kết nối dở nhất (không phải luân phiên mù) -> gateway chậm / đông
+# tự được giao ít việc hơn. Danh sách gateway (GW_SERVERS) sinh từ cluster.mjs scale-gateway: tối đa 5 bản mỗi máy.
 upstream gateway_cluster {
-    zone gateway_cluster 64k;   # bộ đếm round-robin dùng chung cho mọi worker của nginx
-    server ${NODE1_IP}:3000 max_fails=1 fail_timeout=10s;
-    server ${NODE2_IP}:3100 max_fails=1 fail_timeout=10s;
+    zone gateway_cluster 64k;   # bộ đếm kết nối dùng chung cho mọi worker của nginx
+    least_conn;
+    ${GW_SERVERS}
+    keepalive 64;   # giữ sẵn kết nối tới gateway, không bắt tay lại mỗi yêu cầu
 }
 
 # Cùng 2 máy nhưng đếm lỗi riêng: lúc failover lệnh GHI trả 503 ở cả 2 máy làm nginx tạm "đánh dấu
 # chết" nhóm ghi; lệnh ĐỌC (xem phim, sơ đồ ghế) đọc từ Standby nên vẫn phục vụ được, không bị kéo theo
 upstream gateway_read {
     zone gateway_read 64k;
-    server ${NODE1_IP}:3000 max_fails=1 fail_timeout=10s;
-    server ${NODE2_IP}:3100 max_fails=1 fail_timeout=10s;
+    least_conn;
+    ${GW_SERVERS}
+    keepalive 64;
 }
 
 # Mã yêu cầu: client đã gửi X-Request-Id thì giữ nguyên (khoá idempotency của CHÍNH client, kể cả khi client
@@ -21,6 +25,17 @@ upstream gateway_read {
 map $http_x_request_id $req_id {
     "~^[A-Za-z0-9-]{8,64}$" $http_x_request_id;
     default                 $request_id;
+}
+
+# Bản sao ngắn hạn cho danh mục phim và lịch chiếu: ai xem cũng giống nhau và là phần bị đọc nhiều nhất lúc đông khách.
+# Một nút duy nhất hỏi gateway mỗi 3 giây cho mỗi địa chỉ (proxy_cache_lock) dù có hàng chục nghìn người đang xem;
+# gateway lỗi / đang failover thì khách vẫn thấy bản cũ (use_stale) thay vì trang lỗi. KHÔNG lưu sơ đồ ghế, giữ ghế,
+# thanh toán, vé: các đường đó phải luôn tươi và đi tới gateway.
+proxy_cache_path /var/cache/nginx/catalog levels=1:2 keys_zone=catalog:10m max_size=64m inactive=10m use_temp_path=off;
+map $request_method$uri $catalog_cache {
+    default                    off;
+    "~^GET/films(/[^/]+)?$"    catalog;
+    "~^GET/showtimes$"         catalog;
 }
 
 map $request_method $gateway_pool {
@@ -47,6 +62,8 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header X-Real-IP $remote_addr;
+        # Báo cho gateway biết yêu cầu đi qua LB: cắt tải trả 429 (nginx không loại gateway) thay vì 503 (nginx loại)
+        proxy_set_header X-Via-LB 1;
         # Mã yêu cầu duy nhất, GIỮ NGUYÊN khi nginx thử lại máy kia -> gateway dùng làm khoá idempotency
         proxy_set_header X-Request-Id $req_id;
         proxy_connect_timeout 2s;
@@ -58,6 +75,13 @@ server {
         proxy_next_upstream error http_502 http_503 non_idempotent;
         proxy_next_upstream_tries 2;
         proxy_next_upstream_timeout 5s;
+        proxy_cache $catalog_cache;
+        proxy_cache_key "$request_method$uri";
+        proxy_cache_valid 200 3s;
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating http_502 http_503 http_504;
+        proxy_cache_background_update on;
+        add_header X-Cache $upstream_cache_status always;
         add_header X-Upstream $upstream_addr always;
     }
 
@@ -74,6 +98,6 @@ server {
 
     location = /lb-health {
         default_type application/json;
-        return 200 '{"status":"ok","component":"frontend-lb","upstreams":["${NODE1_IP}:3000","${NODE2_IP}:3100"]}\n';
+        return 200 '{"status":"ok","component":"frontend-lb"}\n';
     }
 }

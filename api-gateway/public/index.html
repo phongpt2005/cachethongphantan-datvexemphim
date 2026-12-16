@@ -814,6 +814,34 @@ function retryDelay(r, attempt) {
 }
 const sleepMs = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
+// Khi CSDL đang chuyển máy: hỏi trạng thái thật (/cluster/status) mỗi giây, nói rõ đang ở bước nào và đã chờ bao lâu.
+// Trả 'instant' (không có gì phải chờ), 'recovered' (đã ghi lại được) hoặc 'timeout' (quá 60 giây).
+async function waitWritable(label, maxSec = 60) {
+  const t0 = Date.now();
+  let shown = false;
+  while (true) {
+    const s = await fetch('/cluster/status', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+    if (s?.writable) {
+      if (!shown) return 'instant';
+      setAlert(null);
+      toast(`Đã kết nối lại CSDL sau ${Math.round((Date.now() - t0) / 1000)} giây — tiếp tục ${label.toLowerCase()}`);
+      return 'recovered';
+    }
+    const sec = Math.round((Date.now() - t0) / 1000);
+    if (sec >= maxSec) return 'timeout';
+    shown = true;
+    const steps = s?.db
+      ? ['inventory', 'booking'].map((k) => {
+          const d = s.db[k];
+          const nm = k === 'inventory' ? 'Ghế' : 'Đơn hàng';
+          return d?.writable ? `${nm}: đã sẵn sàng trên ${NODE_LABEL[d.primary] || d.primary}` : `${nm}: đang chờ bầu CSDL chính mới (${d?.votes || '?'} trọng tài đồng ý)`;
+        }).join(' · ')
+      : 'không liên lạc được với bộ điều phối CSDL';
+    setAlert('warn', `${label}: hệ thống đang chuyển CSDL sang máy dự phòng, đã chờ ${sec} giây (thường khoảng 20–25 giây). ${steps}. Lựa chọn của bạn vẫn được giữ trên trang, không cần làm gì thêm.`);
+    await sleepMs(1000);
+  }
+}
+
 function setAlert(kind, text) {
   $('alert').className = 'alert' + (kind ? ' show' : '') + (kind === 'err' ? ' err' : '');
   $('alertText').textContent = text || '';
@@ -1887,9 +1915,13 @@ async function book() {
   const body = JSON.stringify({ showtimeId: cur.id, seatIds: codes.map((c) => cur.seats.get(c).id), userName, email, requestId });
   const hold = () => api('/holds', { method: 'POST', body, headers: { 'X-Queue-Ticket': queueTicket(cur.id) } });
   let r = await hold();
-  for (let i = 0; i < 3 && (shouldRetry(r) || r.status === 428); i++) {
+  for (let i = 0; i < 6 && (shouldRetry(r) || r.status === 428); i++) {
     if (r.status === 428) await waitTurn(cur.id); // chưa xếp hàng / chưa tới lượt: vào hàng rồi giữ ghế ngay khi tới lượt
-    else await sleepMs(retryDelay(r, i));
+    else if (r.status >= 500 || r.status === 0) {
+      const st = await waitWritable('Đang giữ ghế');
+      if (st === 'timeout') break;
+      if (st === 'instant') await sleepMs(retryDelay(r, i));
+    } else await sleepMs(retryDelay(r, i));
     r = await hold();
   }
   cur.busy = false;
@@ -2003,8 +2035,12 @@ async function pay() {
   const body = JSON.stringify({ paymentMethod: method });
   // Gọi lại cùng holdId luôn an toàn: server không trừ tiền / không tạo vé hai lần
   let r = await api(url, { method: 'POST', body });
-  for (let i = 0; i < 4 && shouldRetry(r); i++) {
-    await sleepMs(retryDelay(r, i));
+  for (let i = 0; i < 6 && shouldRetry(r); i++) {
+    if (r.status >= 500 || r.status === 0) {
+      const st = await waitWritable('Đang thanh toán');
+      if (st === 'timeout') break;
+      if (st === 'instant') await sleepMs(retryDelay(r, i));
+    } else await sleepMs(retryDelay(r, i));
     r = await api(url, { method: 'POST', body });
   }
   if (!checkout) return;

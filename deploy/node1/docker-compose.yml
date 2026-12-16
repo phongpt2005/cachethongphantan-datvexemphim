@@ -234,7 +234,7 @@ services:
     depends_on:
       rabbitmq: { condition: service_healthy }
 
-  api-gateway:
+  api-gateway: &gateway
     <<: *app
     build: ../../api-gateway
     image: movie-booking/api-gateway:latest
@@ -258,6 +258,8 @@ services:
       NODE1_IP: ${NODE1_IP}
       NODE2_IP: ${NODE2_IP}
       NODE3_IP: ${NODE3_IP}
+      # Số gateway mỗi máy (cluster.mjs scale-gateway): trang quản trị dùng để vẽ bản đồ cụm
+      GW_PER_NODE: ${GW_PER_NODE:-1}
       # Nghe sự kiện "ghế đã đổi" (exchange fanout trên cụm RabbitMQ) để đẩy SSE tới trình duyệt
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672,amqp://guest:guest@${NODE2_IP}:5682,amqp://guest:guest@${NODE3_IP}:5692
       # Khoá cho /dev/* và /lab/* (header X-Admin-Token). Để trống = tắt các endpoint quản trị
@@ -272,6 +274,35 @@ services:
     depends_on:
       booking-lb: { condition: service_started }
       inventory-service: { condition: service_started }   # chờ quorum: tự thử lại tới khi cụm đủ 2/3 nút
+
+  # ---------------------------------------------------------------- Mở rộng ngang gateway (tối đa 5 bản mỗi máy)
+  # Gateway thêm #2: mặc định KHÔNG chạy (profile scale). node deploy/cluster.mjs scale-gateway <N> bật/tắt
+  api-gateway-2:
+    <<: *gateway
+    container_name: gateway-node1-2
+    profiles: ["scale"]
+    ports: ["3001:3000"]
+
+  # Gateway thêm #3: mặc định KHÔNG chạy (profile scale). node deploy/cluster.mjs scale-gateway <N> bật/tắt
+  api-gateway-3:
+    <<: *gateway
+    container_name: gateway-node1-3
+    profiles: ["scale"]
+    ports: ["3002:3000"]
+
+  # Gateway thêm #4: mặc định KHÔNG chạy (profile scale). node deploy/cluster.mjs scale-gateway <N> bật/tắt
+  api-gateway-4:
+    <<: *gateway
+    container_name: gateway-node1-4
+    profiles: ["scale"]
+    ports: ["3003:3000"]
+
+  # Gateway thêm #5: mặc định KHÔNG chạy (profile scale). node deploy/cluster.mjs scale-gateway <N> bật/tắt
+  api-gateway-5:
+    <<: *gateway
+    container_name: gateway-node1-5
+    profiles: ["scale"]
+    ports: ["3004:3000"]
 
 volumes:
   pg_inv:

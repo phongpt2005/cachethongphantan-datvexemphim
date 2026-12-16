@@ -6,10 +6,12 @@ import * as os from 'os';
 import * as path from 'path';
 import { GatewayModule } from './gateway.module';
 import { RetryAfterFilter } from './common/retry-after.filter';
+import { trackLoad } from './common/load-stats';
 import { metricsMiddleware } from './common/metrics';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(GatewayModule);
+  app.use(trackLoad);
   // Đếm + đo thời gian mọi yêu cầu cho Prometheus (GET /metrics)
   app.use(metricsMiddleware);
 
@@ -42,7 +44,11 @@ async function bootstrap() {
   if (corsOrigins.length) app.enableCors({ origin: corsOrigins });
 
   const port = process.env.PORT || 3000;
-  await app.listen(port);
+  const server = await app.listen(port);
+  // Nginx giữ kết nối tới gateway để dùng lại: gateway không được đóng kết nối nhàn rỗi sớm hơn nginx (mặc định Node: 5 s),
+  // nếu không nginx gửi yêu cầu vào kết nối vừa bị đóng -> lỗi 502 ngẫu nhiên
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   const hostname = os.hostname();
   console.log(`========================================================================`);

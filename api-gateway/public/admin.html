@@ -50,11 +50,43 @@
   .queue div span { color: var(--muted); font-size: 12px; }
   .note { padding: 10px 14px; border-radius: 10px; background: #3e1719; color: #ffb3b5; border: 1px solid #6b2a2d; margin-top: 10px; display: none; }
   .note.show { display: block; }
+  /* Bản đồ cụm */
+  .cmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+  .cnode { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .cnode.has-down { border-color: #6b2a2d; }
+  .cnode header { padding: 12px 14px; border-bottom: 1px solid var(--line); display: grid; gap: 3px; }
+  .cnode header b { font-size: 15px; display: flex; gap: 8px; align-items: center; }
+  .cnode header .muted { font-size: 12px; }
+  .cnode .cnt { margin-left: auto; display: flex; gap: 5px; }
+  .citem { display: grid; grid-template-columns: 14px 1fr auto; gap: 2px 10px; padding: 8px 14px; border-bottom: 1px solid #241f2b; align-items: center; }
+  .citem:last-child { border-bottom: 0; }
+  .citem .nm { font-weight: 600; font-size: 13.5px; }
+  .citem .sub { grid-column: 2 / 4; color: var(--muted); font-size: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .citem .sub code { font: 11.5px ui-monospace, Consolas, monospace; color: #cfc4d8; }
+  .citem .port { font: 600 12.5px ui-monospace, Consolas, monospace; text-align: right; white-space: nowrap; }
+  .citem.is-down { background: #2a1417; }
+  .citem.is-down .nm { color: #ff9b9e; }
+  .citem.flash { animation: cflash 1.6s ease-out; }
+  @keyframes cflash { from { background: #5a4a12; } }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.up { background: var(--ok); box-shadow: 0 0 0 3px #173a26; }
+  .dot.down { background: var(--red); box-shadow: 0 0 0 3px #3e1719; animation: cpulse 1s infinite alternate; }
+  @keyframes cpulse { to { box-shadow: 0 0 0 5px #3e1719; } }
+  .cbar { display: flex; gap: 8px; align-items: center; margin: -4px 0 12px; flex-wrap: wrap; }
+  .cbar label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+  .clog { margin-top: 12px; font-size: 13px; display: grid; gap: 4px; }
+  .clog div { color: var(--muted); }
+  .clog .t { font: 12px ui-monospace, Consolas, monospace; margin-right: 8px; }
+  @media (prefers-reduced-motion: reduce) { .dot.down, .citem.flash { animation: none; } }
+  @media (max-width: 1100px) { .cmap { grid-template-columns: 1fr; } }
   .login { max-width: 380px; margin: 80px auto; }
   .login input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: #141118; color: var(--ink); font: inherit; margin: 10px 0; }
   .btn { background: var(--red); color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; width: 100%; }
   .links a { margin-left: 14px; color: var(--muted); }
   .lab { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid #2a2530; margin: 0 0 18px; }
+  .tabbtn { background: none; border: 0; color: inherit; opacity: .6; padding: 10px 16px; font-size: 15px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tabbtn.on { opacity: 1; border-bottom-color: currentColor; font-weight: 600; }
   .lab .card p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
   .lab .full { grid-column: 1 / -1; }
   .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
@@ -116,9 +148,25 @@ function loginPage(msg) {
 
 function shell() {
   $('app').innerHTML = `
+<div class="tabs"><button class="tabbtn on" data-tab="ops">Vận hành</button><button class="tabbtn" data-tab="drill">Kiểm định độ tin cậy</button></div>
+<div id="tabOps">
     <h2>Máy chủ <small id="statusAt"></small></h2>
     <div class="grid" id="machines"></div>
     <div class="note" id="statusErr"></div>
+
+    <h2>Tải đang xử lý <small id="loadAt"></small></h2>
+    <div class="cbar" id="loadSum"><span class="muted">Đang đo…</span></div>
+    <div class="card" style="padding:0;overflow-x:auto"><table>
+      <thead><tr><th>Gateway (cổng)</th><th>Máy</th><th class="num">Yêu cầu/giây</th><th class="num">Chia</th><th>Phần khách nhận</th><th class="num">200</th><th class="num">Cắt tải 429/503</th><th class="num">Lỗi 504/5xx</th><th class="num">Đang xử lý</th></tr></thead>
+      <tbody id="loadRows"></tbody>
+    </table></div>
+    <div class="muted" style="font-size:12.5px;margin-top:8px">Số liệu đo ở từng gateway trong 10 giây gần nhất. "Cắt tải 429/503" gồm cả 503 do đang chuyển CSDL (khách sẽ được thử lại). Yêu cầu xem phim, lịch chiếu được nginx trả từ bản sao thì không đi qua gateway nên không tính ở đây.</div>
+
+    <h2>Bản đồ cụm <small id="mapAt"></small></h2>
+    <div class="cbar"><span id="mapSum"></span><span class="grow"></span><label><input type="checkbox" id="mapOnlyDown"> Chỉ hiện thành phần chết</label></div>
+    <div class="cmap" id="cmap"><div class="muted">Đang dò các cổng…</div></div>
+    <div class="note" id="mapErr"></div>
+    <div class="clog" id="clog"></div>
 
     <h2>Hàng đợi email <small>booking.confirmed</small></h2>
     <div class="card queue" id="queue"></div>
@@ -175,7 +223,37 @@ function shell() {
         <div class="btns"><button class="btn2" id="rtBtn">Xem</button></div>
         <div id="rtOut" class="muted"></div>
       </div>
-    </div>`;
+    </div>
+</div>
+    <div id="tabDrill" hidden>
+    <p class="muted" style="margin:0 0 12px">Ba bài kiểm định chạy trên cụm thật, có số đo và kết luận đạt / chưa đạt. Chạy từng bài và theo dõi ngay trên trang.</p>
+    <div class="lab">
+      <div class="card full">
+        <h3>1 · Nhiều khách cùng tranh ghế</h3>
+        <p>N khách cùng lúc giữ K ghế trống của một suất. Đạt khi mỗi ghế chỉ được giữ đúng một lần. Sau khi đo, mọi ghế được nhả lại.</p>
+        <div class="btns">
+          <select class="btn2" id="drShow" style="max-width:360px"></select>
+          <select class="btn2" id="drN"><option>100</option><option selected>300</option><option>1000</option></select> khách
+          <select class="btn2" id="drK"><option>10</option><option selected>20</option><option>60</option></select> ghế
+          <button class="btn2" data-drill="sell">Chạy kiểm định</button>
+        </div>
+        <div id="drOut" class="muted">Chưa chạy.</div>
+      </div>
+      <div class="card full">
+        <h3>2 · Mất gateway giữa lúc đông</h3>
+        <p>Bấm <b>Bắt đầu theo dõi</b>, rồi tắt một gateway (ví dụ <code>docker stop gateway-node2-2</code>). Trang ghi thời điểm mất, số yêu cầu và lỗi trong lúc đó. Bấm <b>Dừng</b> để xem kết luận.</p>
+        <div class="btns"><button class="btn2" id="gwWatch">Bắt đầu theo dõi</button></div>
+        <div id="gwOut" class="muted">Chưa theo dõi.</div>
+      </div>
+      <div class="card full">
+        <h3>3 · Đổi CSDL chính</h3>
+        <p>Bấm <b>Bắt đầu theo dõi</b>, rồi tắt máy đang giữ ô CHÍNH trên Bản đồ cụm. Trang ghi thời gian không ghi được và CSDL chính chuyển sang máy nào. Đạt khi ghi lại được trong 60 giây.</p>
+        <div class="btns"><button class="btn2" id="dbWatch">Bắt đầu theo dõi</button></div>
+        <div id="dbOut" class="muted">Chưa theo dõi.</div>
+      </div>
+    </div>
+    </div>
+`;
 }
 
 const pill = (cls, text) => `<span class="pill ${cls}">${esc(text)}</span>`;
@@ -451,11 +529,228 @@ document.addEventListener('click', (e) => {
   if (b.id === 'allBtn') runLab(b, 'allOut', runAll);
 });
 
+// ---- Bản đồ cụm: dò mọi container + cổng của 3 máy, tự làm mới ----
+let mapTimer, mapLast = null, mapData = null;
+const mapLog = [];
+const mapKey = (n, it) => n.id + '|' + it.container + '|' + (it.port || it.name);
+const stateTxt = (ok) => ok === true ? 'SỐNG' : ok === false ? 'CHẾT' : 'không rõ';
+function renderMap(d) {
+  const onlyDown = $('mapOnlyDown')?.checked;
+  const now = {};
+  const changed = new Set();
+  for (const n of d.nodes) for (const it of n.items) {
+    const k = mapKey(n, it);
+    now[k] = it.ok;
+    if (mapLast && k in mapLast && mapLast[k] !== it.ok) {
+      changed.add(k);
+      mapLog.unshift({ t: new Date().toLocaleTimeString('vi-VN'), ok: it.ok, txt: `${n.name} · ${it.name} (${it.container}${it.port ? ' :' + it.port : ''})` });
+    }
+  }
+  mapLast = now;
+  mapLog.splice(12);
+  $('mapAt').textContent = 'cập nhật ' + new Date(d.at).toLocaleTimeString('vi-VN') + ' · dò qua ' + (d.servedBy === 'node1' ? 'Máy 1' : 'Máy 2');
+  $('mapSum').innerHTML = `<span class="pill p-ok">${d.up} sống</span> <span class="pill ${d.down ? 'p-bad' : 'p-dim'}">${d.down} chết</span>` + (d.unknown ? ` <span class="pill p-warn">${d.unknown} không rõ</span>` : '');
+  $('cmap').innerHTML = d.nodes.map((n) => {
+    const items = n.items.filter((it) => !onlyDown || it.ok !== true);
+    return `<section class="cnode ${n.down ? 'has-down' : ''}">
+      <header><b>${esc(n.name)} <span class="cnt"><span class="pill p-ok">${n.up}</span>${n.down ? `<span class="pill p-bad">${n.down}</span>` : ''}${n.unknown ? `<span class="pill p-warn">${n.unknown}</span>` : ''}</span></b>
+        <span class="muted">${esc(n.duty)}</span><span class="muted">IP ${esc(n.ip || '?')}</span></header>
+      ${items.length ? items.map((it) => {
+        const k = mapKey(n, it);
+        return `<div class="citem ${it.ok === false ? 'is-down' : ''} ${changed.has(k) ? 'flash' : ''}">
+          <span class="dot ${it.ok === true ? 'up' : it.ok === false ? 'down' : ''}" title="${stateTxt(it.ok)}"></span>
+          <span class="nm">${esc(it.name)}${/^CSDL chính/.test(it.note || '') ? ' <span class="pill p-main">CHÍNH</span>' : ''}</span>
+          <span class="port">${it.port ? ':' + esc(it.port) : '<span class="muted">nội bộ</span>'}</span>
+          <span class="sub"><code>${esc(it.container)}</code><span>${esc(it.role)}</span>${it.note ? `<span>· ${esc(it.note)}</span>` : ''}${it.ok && it.ms != null ? `<span>· ${it.ms} ms</span>` : ''}</span>
+        </div>`;
+      }).join('') : '<div class="citem"><span></span><span class="muted">Mọi thành phần đều sống.</span></div>'}
+    </section>`;
+  }).join('');
+  $('clog').innerHTML = mapLog.map((e) => `<div><span class="t">${e.t}</span><span class="pill ${e.ok === true ? 'p-ok' : e.ok === false ? 'p-bad' : 'p-warn'}">${stateTxt(e.ok)}</span> ${esc(e.txt)}</div>`).join('');
+}
+async function mapTick() {
+  clearTimeout(mapTimer);
+  if (!$('cmap')) return;
+  const r = await api('/admin/cluster-map');
+  if (r.status === 200 && r.data) { mapData = r.data; renderMap(r.data); $('mapErr').classList.remove('show'); }
+  else { $('mapErr').textContent = `Không dò được bản đồ cụm (HTTP ${r.status || 'lỗi mạng'}) — đang thử lại.`; $('mapErr').classList.add('show'); }
+  mapTimer = setTimeout(mapTick, 2500);
+}
+document.addEventListener('change', (e) => { if (e.target.id === 'mapOnlyDown' && mapData) renderMap(mapData); });
+
+// ---- Tải đang xử lý: mỗi gateway tự đếm, trang gom lại: sập / đông / ổn định và chia khách vào cổng nào
+let loadTimer;
+const LEVEL = {
+  ok: ['p-ok', 'ỔN ĐỊNH'],
+  busy: ['p-warn', 'ĐÔNG: đang cắt tải có chủ đích, khách được bảo chờ rồi thử lại'],
+  over: ['p-bad', 'QUÁ TẢI: có lỗi 504/5xx'],
+  down: ['p-bad', 'SẬP: không gateway nào trả lời'],
+  idle: ['p-dim', 'Chưa có khách'],
+};
+function renderLoad(d) {
+  const [cls, txt] = LEVEL[d.level] || LEVEL.idle;
+  $('loadSum').innerHTML = `<span class="pill ${cls}">${txt}</span>
+    <span class="muted">${d.rps} yêu cầu/giây · ${d.gatewaysUp}/${d.gatewaysTotal} gateway đang trả lời · lỗi 504/5xx ${d.errPct}% · cắt tải ${d.shedPct}%</span>`;
+  $('loadRows').innerHTML = d.gateways.map((g) => {
+    const dead = !g.up;
+    const err = g.s504 + g.s5;
+    return `<tr style="${dead ? 'background:#2a1417' : ''}">
+      <td><b>${esc(g.label)}</b> <span class="muted">:${g.port}</span></td>
+      <td>${esc(g.machine)}</td>
+      <td class="num">${dead ? '—' : g.rps}</td>
+      <td class="num">${dead ? '—' : g.share + '%'}</td>
+      <td><div style="height:9px;background:#24202a;border-radius:5px;overflow:hidden;min-width:120px"><div style="height:100%;width:${g.share}%;background:${dead ? 'var(--red)' : 'var(--ok)'}"></div></div></td>
+      <td class="num">${dead ? '—' : g.s200}</td>
+      <td class="num">${dead ? '—' : g.s429 + g.s503}</td>
+      <td class="num">${dead ? '<span class="pill p-bad">CHẾT</span>' : err ? `<span style="color:var(--red)">${err}</span>` : '0'}</td>
+      <td class="num">${dead ? '—' : g.inFlight}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">Chưa có gateway nào</td></tr>';
+  $('loadAt').textContent = '· ' + new Date(d.at).toLocaleTimeString('vi-VN');
+}
+async function loadTick() {
+  clearTimeout(loadTimer);
+  if (!$('loadRows')) return;
+  const r = await api('/admin/load');
+  if (r.status === 200 && r.data) renderLoad(r.data);
+  loadTimer = setTimeout(loadTick, 2000);
+}
+
+// ---- Kiểm định độ tin cậy: chuyển tab, bán dưới áp lực, theo dõi mất gateway và đổi CSDL chính
+document.addEventListener('click', (e) => {
+  const tb = e.target.closest('[data-tab]');
+  if (tb) {
+    const which = tb.dataset.tab;
+    document.querySelectorAll('.tabbtn').forEach((x) => x.classList.toggle('on', x.dataset.tab === which));
+    $('tabOps').hidden = which !== 'ops';
+    $('tabDrill').hidden = which !== 'drill';
+    if (which === 'drill') drillShowsLoad();
+    return;
+  }
+  if (e.target.closest('[data-drill="sell"]')) return drillSell();
+  if (e.target.closest('#gwWatch')) return gwToggle();
+  if (e.target.closest('#dbWatch')) return dbToggle();
+});
+let drillLoaded = false;
+async function drillShowsLoad() {
+  if (drillLoaded) return;
+  const r = await api('/showtimes');
+  if (r.status !== 200 || !r.data) return;
+  const list = r.data.showtimes || [];
+  $('drShow').innerHTML = list.map((s) => `<option value="${esc(s.id)}">${esc(s.movieName)} · ${esc(s.showTime)} · còn ${s.availableSeats} ghế</option>`).join('');
+  const best = list.reduce((a, b) => (!a || b.availableSeats > a.availableSeats ? b : a), null);
+  if (best) $('drShow').value = best.id;
+  drillLoaded = true;
+}
+async function drillSell() {
+  const out = $('drOut');
+  const sid = $('drShow').value, n = $('drN').value, k = $('drK').value;
+  if (!sid) { out.textContent = 'Chưa có suất để kiểm định.'; return; }
+  out.innerHTML = `<span class="muted">Đang bắn ${esc(n)} khách vào ${esc(k)} ghế…</span>`;
+  const r = await post(`/admin/drill/sell?showtimeId=${encodeURIComponent(sid)}&customers=${n}&seats=${k}`);
+  if (r.status !== 200 || !r.data) { out.innerHTML = `<span style="color:var(--red)">${esc(r.data?.message || 'Không chạy được (HTTP ' + (r.status || 'lỗi mạng') + ')')}</span>`; return; }
+  const d = r.data;
+  const row = (a, b) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`;
+  out.innerHTML = `<div style="margin-bottom:8px">${d.noDoubleBooking ? pill('p-ok', 'ĐẠT · không bán trùng ghế') : pill('p-bad', 'CHƯA ĐẠT · ' + d.doubleBooked.length + ' ghế bán trùng')}</div>
+    <table><tbody>
+      ${row('Khách giữ được ghế', `<b>${d.granted}</b>`)}
+      ${row('Ghế đã có người (409), đúng như mong đợi', d.taken)}
+      ${row('Phải xếp hàng (428)', d.queued)}
+      ${row('Cắt tải có trật tự (503)', d.shed)}
+      ${row('Quá hạn (504)', d.timeout)}
+      ${row('Lỗi khác', d.errors)}
+      ${row('Thời gian · khách mỗi giây', `${d.wallMs} ms · ${d.rps}`)}
+    </tbody></table>
+    <div class="muted" style="font-size:12.5px;margin-top:6px">${d.seatsSold} ghế được giữ, mỗi ghế đúng một người. Đã nhả ${d.released} ghế sau đo. Gateway xử lý: ${esc(LABEL[d.gatewayNode] || d.gatewayNode)}.</div>`;
+}
+let gwTimer = null, gwRows = [], gwEvents = [], gwPrevUp = null;
+function gwToggle() {
+  if (gwTimer) return gwStop();
+  gwRows = []; gwEvents = []; gwPrevUp = null;
+  $('gwWatch').textContent = 'Dừng';
+  gwTimer = setInterval(gwSample, 1000);
+  gwSample();
+}
+async function gwSample() {
+  const r = await api('/admin/load');
+  if (r.status !== 200 || !r.data) return;
+  const d = r.data;
+  const now = new Date().toLocaleTimeString('vi-VN');
+  const down = d.gateways.filter((g) => !g.up).map((g) => esc(g.label));
+  gwRows.push({ up: d.gatewaysUp, total: d.gatewaysTotal, rps: d.rps, errPct: d.errPct });
+  if (gwPrevUp !== null && gwPrevUp !== d.gatewaysUp) {
+    gwEvents.unshift(`${now} · còn ${d.gatewaysUp}/${d.gatewaysTotal} gateway${down.length ? ' · chết: ' + down.join(', ') : ' · đã phục hồi'}`);
+  }
+  gwPrevUp = d.gatewaysUp;
+  gwRender(`Đang theo dõi · ${gwRows.length} giây · còn ${d.gatewaysUp}/${d.gatewaysTotal} gateway · ${d.rps} yêu cầu/s`);
+}
+function gwRender(head) {
+  $('gwOut').innerHTML = `<div>${head}</div><div class="clog">${gwEvents.slice(0, 12).map((x) => `<div>${x}</div>`).join('') || '<span class="muted">Chưa có thay đổi.</span>'}</div>`;
+}
+function gwStop() {
+  clearInterval(gwTimer); gwTimer = null;
+  $('gwWatch').textContent = 'Bắt đầu theo dõi';
+  const outage = gwRows.filter((x) => x.up < x.total);
+  const reqs = Math.round(outage.reduce((a, x) => a + x.rps, 0));
+  const errs = Math.round(outage.reduce((a, x) => a + (x.rps * x.errPct) / 100, 0));
+  const pct = reqs ? Math.round((errs / reqs) * 1000) / 10 : 0;
+  const head = !outage.length
+    ? '<span class="muted">Không thấy gateway nào mất trong lúc theo dõi. Tắt một gateway rồi bấm Dừng để có kết quả.</span>'
+    : `${pill(pct < 5 ? 'p-ok' : 'p-bad', pct < 5 ? 'ĐẠT · web vẫn trả lời khi mất gateway' : 'CHƯA ĐẠT · lỗi cao khi mất gateway')}
+       <div style="margin-top:6px">Thiếu gateway trong ${outage.length} giây. Trong thời gian đó: khoảng ${reqs} yêu cầu, khoảng ${errs} lỗi 504/5xx (${pct}%).</div>`;
+  gwRender(head);
+}
+let dbTimer = null, dbRows = [], dbEvents = [], dbPrev = null, dbGapStart = null, dbGaps = [];
+function dbToggle() {
+  if (dbTimer) return dbStop();
+  dbRows = []; dbEvents = []; dbPrev = null; dbGapStart = null; dbGaps = [];
+  $('dbWatch').textContent = 'Dừng';
+  dbTimer = setInterval(dbSample, 500);
+  dbSample();
+}
+async function dbSample() {
+  const r = await api('/cluster/status');
+  if (r.status !== 200 || !r.data) return;
+  const d = r.data;
+  const now = new Date().toLocaleTimeString('vi-VN');
+  const prim = (k) => d.db?.[k]?.primary || '—';
+  const cur = { w: !!d.writable, inv: prim('inventory'), book: prim('booking') };
+  dbRows.push(cur);
+  if (!dbPrev && !cur.w) dbGapStart = Date.now();
+  if (dbPrev) {
+    if (dbPrev.w !== cur.w) {
+      dbEvents.unshift(`${now} · ${cur.w ? 'ghi được trở lại' : 'KHÔNG ghi được'}`);
+      if (!cur.w) dbGapStart = Date.now();
+      else if (dbGapStart) { dbGaps.push((Date.now() - dbGapStart) / 1000); dbGapStart = null; }
+    }
+    if (dbPrev.inv !== cur.inv || dbPrev.book !== cur.book) {
+      dbEvents.unshift(`${now} · CSDL chính: ghế ${esc(LABEL[dbPrev.inv] || dbPrev.inv)} → ${esc(LABEL[cur.inv] || cur.inv)}, vé ${esc(LABEL[dbPrev.book] || dbPrev.book)} → ${esc(LABEL[cur.book] || cur.book)}`);
+    }
+  }
+  dbPrev = cur;
+  dbRender(`Đang theo dõi · ${dbRows.length} lần đo · ${cur.w ? 'ghi được' : 'chưa ghi được'} · CSDL chính: ghế ${esc(LABEL[cur.inv] || cur.inv)}, vé ${esc(LABEL[cur.book] || cur.book)}`);
+}
+function dbRender(head) {
+  $('dbOut').innerHTML = `<div>${head}</div><div class="clog">${dbEvents.slice(0, 12).map((x) => `<div>${x}</div>`).join('') || '<span class="muted">Chưa có thay đổi.</span>'}</div>`;
+}
+function dbStop() {
+  clearInterval(dbTimer); dbTimer = null;
+  $('dbWatch').textContent = 'Bắt đầu theo dõi';
+  if (dbGapStart) { dbGaps.push((Date.now() - dbGapStart) / 1000); dbGapStart = null; }
+  if (!dbRows.length) return;
+  const total = dbGaps.reduce((a, b) => a + b, 0);
+  const first = dbRows[0], last = dbRows[dbRows.length - 1];
+  const moved = first.inv !== last.inv || first.book !== last.book;
+  const verdict = !dbGaps.length
+    ? pill('p-ok', 'ĐẠT · không có lúc nào ngừng ghi')
+    : pill(total <= 60 ? 'p-ok' : 'p-bad', total <= 60 ? 'ĐẠT · ghi lại được trong 60 giây' : 'CHƯA ĐẠT · trên 60 giây');
+  dbRender(`${verdict}<div style="margin-top:6px">Ngừng ghi ${dbGaps.length} lần, tổng khoảng ${total.toFixed(1)} giây. ${moved ? 'CSDL chính đã chuyển máy.' : 'CSDL chính không đổi.'}</div>`);
+}
 let timer;
 async function tick() {
   const [s, b] = await Promise.all([api('/admin/status'), api('/admin/bookings?limit=40')]);
   if (s.status === 401 || s.status === 403) { clearTimeout(timer); return loginPage(s.status === 403 ? 'Trang quản trị đang tắt (chưa đặt ADMIN_TOKEN).' : token() ? 'Sai mã quản trị.' : ''); }
-  if (!$('machines')) shell();
+  if (!$('machines')) { shell(); mapTick(); loadTick(); }
   if (s.status === 200 && s.data) { renderStatus(s.data); $('statusErr').classList.remove('show'); }
   else { $('statusErr').textContent = 'Không lấy được trạng thái máy chủ — đang thử lại.'; $('statusErr').classList.add('show'); }
   if (b.status === 200 && b.data) { renderBookings(b.data); $('bookErr').classList.remove('show'); }
